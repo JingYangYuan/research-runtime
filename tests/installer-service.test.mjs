@@ -117,6 +117,10 @@ function payload(...segments) {
   return path.join("C:\\fake\\resources", "runtime-payload", ...segments);
 }
 
+function macPayload(...segments) {
+  return path.posix.join("/fake/resources", "runtime-payload", ...segments);
+}
+
 function managedPython() {
   return managed("python", "python.exe");
 }
@@ -355,6 +359,31 @@ test("runs the bundled R installer silently with a managed destination", async (
   assert.ok(installer.args.includes("/VERYSILENT"));
   assert.ok(installer.args.some((arg) => arg === `"/DIR=${managed("R")}"`));
   assert.equal(installer.options.windowsVerbatimArguments, true);
+});
+
+test("runs macOS Python and R package installs through valid AppleScript strings", async () => {
+  installMocks();
+  const pythonInstaller = macPayload("python", "py-setup.pkg");
+  const rInstaller = macPayload("r", "r-setup-arm64.pkg");
+  existingPaths.add(pythonInstaller);
+  existingPaths.add(rInstaller);
+  spawnImpl = (record) => {
+    if (record.command === "osascript" && record.args[1].includes("py-setup.pkg")) {
+      existingPaths.add("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12");
+    }
+    if (record.command === "osascript" && record.args[1].includes("r-setup-arm64.pkg")) {
+      existingPaths.add("/Library/Frameworks/R.framework/Resources/bin/R");
+    }
+    return fakeChild();
+  };
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
+  await service.installPython();
+  await service.installR();
+  const installers = spawnCalls.filter((call) => call.command === "osascript");
+  assert.deepEqual(installers.map((call) => call.args[1]), [
+    `do shell script "installer -pkg '${pythonInstaller}' -target /" with administrator privileges`,
+    `do shell script "installer -pkg '${rInstaller}' -target /" with administrator privileges`
+  ]);
 });
 
 test("status distinguishes managed, local, system and legacy sources", async () => {

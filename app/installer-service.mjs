@@ -117,6 +117,15 @@ function pythonFrameworkBinary(version) {
   return `/Library/Frameworks/Python.framework/Versions/${shortVersion}/bin/python${shortVersion}`;
 }
 
+function quoteAppleScript(value) {
+  return `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "\\r").replaceAll("\n", "\\n")}"`;
+}
+
+function macInstallerCommand(installer) {
+  const command = `installer -pkg ${quotePosix(installer)} -target /`;
+  return `do shell script ${quoteAppleScript(command)} with administrator privileges`;
+}
+
 function probe(command, args) {
   return new Promise((resolve) => {
     let child;
@@ -700,8 +709,7 @@ if ($null -ne $key) {
         const updateRequested = current.version && current.version !== candidate.version;
         if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
           this.progress("python", "installing", "Installing the CPython framework.");
-          const script = `installer -pkg ${quotePosix(candidate.installer)} -target /`;
-          await run("osascript", ["-e", `do shell script ${quotePosix(script)} with administrator privileges`], { onLog: (message) => this.log(message) });
+          await run("osascript", ["-e", macInstallerCommand(candidate.installer)], { onLog: (message) => this.log(message) });
         }
         await requireFile(frameworkPython, "system Python executable");
       }
@@ -811,8 +819,7 @@ if ($null -ne $key) {
         }
       } else if (shouldInstall) {
         this.progress("r", "installing", "Installing the R framework.");
-        const script = `installer -pkg ${quotePosix(candidate.installer)} -target /`;
-        await run("osascript", ["-e", `do shell script ${quotePosix(script)} with administrator privileges`], { onLog: (message) => this.log(message) });
+        await run("osascript", ["-e", macInstallerCommand(candidate.installer)], { onLog: (message) => this.log(message) });
       }
       await requireFile(this.paths.rBinary, "R executable (check r-install.log for installer details)");
       await this.recordInstallation("r", { ...candidate, scope: this.platform === "win32" ? "managed" : "system" });
