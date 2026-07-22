@@ -20,8 +20,10 @@ test("uses per-platform managed executable paths", () => {
   assert.match(windows.pythonBinary, /python\\python\.exe$/);
   assert.match(windows.jupyterBinary, /jupyter-env\\Scripts\\jupyter\.exe$/);
   assert.match(windows.stataCliBinary, /stata-cli-env\\Scripts\\stata-cli\.exe$/);
-  assert.equal(mac.pythonBinary, "");
+  assert.equal(mac.pythonBinary, "/data/managed-runtime/python/bin/python3");
   assert.match(mac.jupyterBinary, /jupyter-env\/bin\/jupyter$/);
+  assert.equal(mac.rBinary, "/data/managed-runtime/R/R.framework/Resources/bin/R");
+  assert.equal(mac.legacyStataPythonHome, "/data/managed-runtime/stata-python");
 });
 
 test("quotes posix shell values without interpolation", () => {

@@ -1,8 +1,9 @@
 {
   "schemaVersion": 3,
   "python": {
-    "version": "3.12.10",
-    "macInstaller": "python/python-3.12.10-macos11.pkg"
+    "version": "3.11.15",
+    "macArm64Archive": "python/cpython-3.11.15-macos-aarch64-none.tar.gz",
+    "archiveRoot": "cpython-3.11.15-macos-aarch64-none"
   },
   "r": {
     "version": "4.5.3",

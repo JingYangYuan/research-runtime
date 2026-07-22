@@ -391,8 +391,8 @@
     },
     "darwin-arm64": {
       "python": {
-        "file": "python/python-3.12.10-macos11.pkg",
-        "sha256": "8373e58da4ea146b3eb1c1f9834f19a319440b6b679b06050b1f9ee3237aa8e4"
+        "file": "python/cpython-3.11.15-macos-aarch64-none.tar.gz",
+        "sha256": "150e242c32a7a1ca5e52f9178663e360109bcd526009f836f3d0ea4e314361ba"
       },
       "r": {
         "file": "r/R-4.5.3-arm64.pkg",
@@ -448,12 +448,12 @@
           "sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
         },
         {
-          "file": "wheels/darwin-arm64/cffi-2.1.0-cp312-cp312-macosx_11_0_arm64.whl",
-          "sha256": "78474632761faa0fb96f30b1c928c84ebcf68713cbb80d15bab09dfe61640fde"
+          "file": "wheels/darwin-arm64/cffi-2.1.0-cp311-cp311-macosx_11_0_arm64.whl",
+          "sha256": "f5bce581e6b8c235e566a14768a943b172ada3ed73537bb0c0be1edee312d4e7"
         },
         {
-          "file": "wheels/darwin-arm64/charset_normalizer-3.4.9-cp312-cp312-macosx_10_13_universal2.whl",
-          "sha256": "45b0cc4e3556cd875e09102988d1ab8356c998b596c9fced84547c8138b487a0"
+          "file": "wheels/darwin-arm64/charset_normalizer-3.4.9-cp311-cp311-macosx_10_9_universal2.whl",
+          "sha256": "0e94703ec9684807f20cfb5eed95c70f67f2a8f21ad620146d7b5a13677b93e5"
         },
         {
           "file": "wheels/darwin-arm64/click-8.4.2-py3-none-any.whl",
@@ -588,8 +588,8 @@
           "sha256": "c629b661023a014c37da873b4ff58a817398d12635d3bbb2c5a03be7fe5d1e12"
         },
         {
-          "file": "wheels/darwin-arm64/markupsafe-3.0.3-cp312-cp312-macosx_11_0_arm64.whl",
-          "sha256": "1872df69a4de6aead3491198eaf13810b565bdbeec3ae2dc8780f14458ec73ce"
+          "file": "wheels/darwin-arm64/markupsafe-3.0.3-cp311-cp311-macosx_11_0_arm64.whl",
+          "sha256": "4bd4cd07944443f5a265608cc6aab442e4f74dff8088b0dfc8238647b8f6ae9a"
         },
         {
           "file": "wheels/darwin-arm64/matplotlib_inline-0.2.2-py3-none-any.whl",
@@ -622,6 +622,10 @@
         {
           "file": "wheels/darwin-arm64/notebook_shim-0.2.4-py3-none-any.whl",
           "sha256": "411a5be4e9dc882a074ccbcae671eda64cceb068767e9a3419096986560e1cef"
+        },
+        {
+          "file": "wheels/darwin-arm64/overrides-7.7.0-py3-none-any.whl",
+          "sha256": "c7ed9d062f78b8e4c1a7b70bd8796b35ead4d9f510227ef9c5dc7626c60d7e49"
         },
         {
           "file": "wheels/darwin-arm64/packaging-26.2-py3-none-any.whl",
@@ -680,12 +684,12 @@
           "sha256": "132994765cf75bf44554be9aa49b06ef2345d23661a96720262716438141b6b2"
         },
         {
-          "file": "wheels/darwin-arm64/pyyaml-6.0.3-cp312-cp312-macosx_11_0_arm64.whl",
-          "sha256": "fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0"
+          "file": "wheels/darwin-arm64/pyyaml-6.0.3-cp311-cp311-macosx_11_0_arm64.whl",
+          "sha256": "652cb6edd41e718550aad172851962662ff2681490a8a711af6a4d288dd96824"
         },
         {
-          "file": "wheels/darwin-arm64/pyzmq-27.1.0-cp312-abi3-macosx_10_15_universal2.whl",
-          "sha256": "452631b640340c928fa343801b0d07eb0c3789a5ffa843f6e1a9cee0ba4eb4fc"
+          "file": "wheels/darwin-arm64/pyzmq-27.1.0-cp311-cp311-macosx_10_15_universal2.whl",
+          "sha256": "226b091818d461a3bef763805e75685e478ac17e9008f49fce2d3e52b3d58b86"
         },
         {
           "file": "wheels/darwin-arm64/referencing-0.37.0-py3-none-any.whl",
@@ -708,8 +712,8 @@
           "sha256": "6c3d97604e4c5ce9f714898e05401a0445a641cfa276432b0a648c80856f6a3f"
         },
         {
-          "file": "wheels/darwin-arm64/rpds_py-2026.6.3-cp312-cp312-macosx_11_0_arm64.whl",
-          "sha256": "538949e262e46caa31ac01bdb3c1e8f642622922cacbabbae6a8445d9dc33eaf"
+          "file": "wheels/darwin-arm64/rpds_py-2026.6.3-cp311-cp311-macosx_11_0_arm64.whl",
+          "sha256": "db08f45aecde626498fb3df07bcf6d2ec040af42e859a4f5040d79c200342911"
         },
         {
           "file": "wheels/darwin-arm64/send2trash-2.1.0-py3-none-any.whl",

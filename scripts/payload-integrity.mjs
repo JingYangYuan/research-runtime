@@ -23,7 +23,9 @@ async function fileRecord(payloadRoot, file) {
 
 export async function createIntegrityEntry(payloadRoot, manifest, platform, arch) {
   const key = platformKey(platform, arch);
-  const python = path.join(payloadRoot, manifest.python[pythonInstallerKey(platform)]);
+  const python = platform === "darwin" && arch === "arm64" && manifest.python.macArm64Archive
+    ? path.join(payloadRoot, manifest.python.macArm64Archive)
+    : path.join(payloadRoot, manifest.python[pythonInstallerKey(platform)]);
   const r = path.join(payloadRoot, manifest.r[rInstallerKey(platform, arch)]);
   const wheelhouse = path.join(payloadRoot, manifest.wheelhouse[key]);
   const wheelNames = (await readdir(wheelhouse)).filter((file) => file.endsWith(".whl")).sort();

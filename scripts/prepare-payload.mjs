@@ -49,7 +49,7 @@ if (platform === "win32") {
   await download(urls.pythonWindows, path.join(payloadRoot, manifest.python.windowsInstaller));
   await download(urls.rWindows, path.join(payloadRoot, manifest.r.windowsInstaller));
 } else if (platform === "darwin") {
-  await download(urls.pythonMac, path.join(payloadRoot, manifest.python.macInstaller));
+  if (!manifest.python.macArm64Archive) await download(urls.pythonMac, path.join(payloadRoot, manifest.python.macInstaller));
   const rInstaller = arch === "arm64" ? manifest.r.macArm64Installer : manifest.r.macX64Installer;
   await download(arch === "arm64" ? urls.rMacArm64 : urls.rMacX64, path.join(payloadRoot, rInstaller));
 } else {

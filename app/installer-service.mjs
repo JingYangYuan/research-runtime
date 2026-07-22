@@ -60,6 +60,25 @@ function run(command, args, { cwd, env, onLog, verbatim } = {}) {
   });
 }
 
+function capture(command, args, { cwd, env } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = childProcess.spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      windowsHide: true
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout += outputText(chunk); });
+    child.stderr?.on("data", (chunk) => { stderr += outputText(chunk); });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`${command} exited with ${code}: ${stderr.trim()}`));
+    });
+  });
+}
+
 function requireFile(file, description) {
   return exists(file).then((present) => {
     if (!present) throw new Error(`The ${description} is missing: ${file}`);
@@ -109,21 +128,6 @@ function packageVersion(requirement) {
 function pythonMinorVersion(version) {
   const [major, minor] = String(version || "").split(".");
   return major && minor ? `${major}.${minor}` : "";
-}
-
-function pythonFrameworkBinary(version) {
-  const [major, minor] = String(version).split(".");
-  const shortVersion = `${major}.${minor}`;
-  return `/Library/Frameworks/Python.framework/Versions/${shortVersion}/bin/python${shortVersion}`;
-}
-
-function quoteAppleScript(value) {
-  return `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "\\r").replaceAll("\n", "\\n")}"`;
-}
-
-function macInstallerCommand(installer) {
-  const command = `installer -pkg ${quotePosix(installer)} -target /`;
-  return `do shell script ${quoteAppleScript(command)} with administrator privileges`;
 }
 
 function probe(command, args) {
@@ -260,7 +264,7 @@ export class InstallerService {
     }
     if (this.platform === "darwin") {
       return [
-        { runtime: "python", label: "Python", path: path.posix.dirname(this.paths.pythonBinary), commands: ["python3"] },
+        { runtime: "python", label: "Python", path: path.posix.dirname(this.paths.pythonBinary), commands: ["python", "python3"] },
         { runtime: "jupyter", label: "Jupyter", path: path.posix.join(this.paths.jupyterEnv, "bin"), commands: ["jupyter", "jupyter-lab", "jupyter-notebook"] },
         { runtime: "stata", label: "Stata CLI", path: path.posix.join(this.paths.stataEnv, "bin"), commands: ["stata-cli"] },
         { runtime: "r", label: "R", path: path.posix.dirname(this.paths.rBinary), commands: ["R", "Rscript"] }
@@ -441,9 +445,7 @@ export class InstallerService {
     const stataRecord = installations.stata || {};
     const rRecord = installations.r || {};
     const [managedPython, managedJupyter, managedStata, managedR, legacyEnv, legacyJupyter, legacyStata] = await Promise.all([
-      this.platform === "win32"
-        ? exists(this.paths.pythonBinary)
-        : pythonRecord.version ? exists(pythonFrameworkBinary(pythonRecord.version)) : false,
+      exists(this.paths.pythonBinary),
       exists(this.paths.jupyterBinary),
       exists(this.paths.stataCliBinary),
       exists(this.paths.rBinary),
@@ -457,11 +459,12 @@ export class InstallerService {
       python = {
         ...python,
         installed: true,
-        source: this.platform === "win32" ? "managed" : "system",
-        removable: this.platform === "win32",
+        source: "managed",
+        removable: true,
+        scope: "managed",
         version: pythonRecord.version || manifest?.python?.version || "",
         channel: pythonRecord.channel || "bundled",
-        executable: this.platform === "win32" ? this.paths.pythonBinary : pythonFrameworkBinary(pythonRecord.version)
+        executable: this.paths.pythonBinary
       };
     } else if (localPython.executable) {
       python = {
@@ -509,13 +512,14 @@ export class InstallerService {
     }
 
     let r = emptyRuntime("r");
-    if (managedR && rRecord.version) {
+    if (managedR) {
       r = {
         ...r,
         installed: true,
-        source: this.platform === "win32" ? "managed" : "system",
-        removable: this.platform === "win32",
-        version: rRecord.version,
+        source: "managed",
+        removable: true,
+        scope: "managed",
+        version: rRecord.version || manifest?.r?.version || "",
         channel: rRecord.channel || "bundled",
         executable: this.paths.rBinary
       };
@@ -592,7 +596,7 @@ export class InstallerService {
     const entry = runtime === "python" ? manifest.python : manifest.r;
     const key = runtime === "python" ? pythonInstallerKey(this.platform) : rInstallerKey(this.platform, this.arch);
     const installer = path.join(this.payloadRoot(), entry[key]);
-    await requireFile(installer, `bundled ${runtime === "python" ? "Python" : "R"} installer`);
+    await requireFile(installer, `bundled ${runtime === "r" ? "R" : "Python"} installer`);
     return { installer, version: entry.version, channel: "bundled", sourceUrl: "bundled payload", sha256: "" };
   }
 
@@ -630,6 +634,85 @@ export class InstallerService {
       await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { onLog: (message) => this.log(message) });
     } else {
       await run("pkgutil", ["--check-signature", file], { onLog: (message) => this.log(message) });
+    }
+  }
+
+  async macExecutableFiles(directory) {
+    let entries;
+    try {
+      entries = await fs.readdir(directory, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const files = [];
+    for (const entry of entries) {
+      const candidate = path.posix.join(directory, entry.name);
+      if (entry.isDirectory()) files.push(...await this.macExecutableFiles(candidate));
+      else if (entry.isFile() && (entry.name === "Python" || entry.name === "Rscript" || /^python(?:\d+(?:\.\d+)*)?$/.test(entry.name) || /\.(?:dylib|so)$/.test(entry.name))) files.push(candidate);
+    }
+    return files;
+  }
+
+  async relocateMacFramework(runtime, framework) {
+    const officialPrefix = runtime === "python"
+      ? "/Library/Frameworks/Python.framework"
+      : "/Library/Frameworks/R.framework";
+    const files = await this.macExecutableFiles(framework);
+    for (const file of files) {
+      let changed = false;
+      let dependencies = "";
+      try {
+        dependencies = await capture("otool", ["-L", file]);
+      } catch {
+        continue;
+      }
+      const references = dependencies
+        .split(/\r?\n/)
+        .map((line) => line.trim().match(/^(\S+) \(/)?.[1] || "")
+        .filter((dependency) => dependency.startsWith(officialPrefix));
+      for (const reference of new Set(references)) {
+        const replacement = `${framework}${reference.slice(officialPrefix.length)}`;
+        await run("install_name_tool", ["-change", reference, replacement, file], { onLog: (message) => this.log(message) });
+        changed = true;
+      }
+      if (changed) await run("codesign", ["--force", "--sign", "-", file], { onLog: (message) => this.log(message) });
+    }
+    if (runtime === "r") {
+      const resources = path.posix.join(framework, "Resources");
+      for (const file of [path.posix.join(resources, "bin", "R"), path.posix.join(resources, "etc", "Renviron")]) {
+        try {
+          const content = await fs.readFile(file, "utf8");
+          const relocated = content.replaceAll(`${officialPrefix}/Resources`, resources);
+          const shellSafe = file.endsWith("/bin/R")
+            ? relocated.replace(/^([A-Za-z_][A-Za-z0-9_]*)=(\/[^\n]+)$/gm, (line, name, value) => value.startsWith(resources) ? `${name}=${quotePosix(value)}` : line)
+            : relocated;
+          await fs.writeFile(file, shellSafe, "utf8");
+        } catch { /* Optional text configuration not present in a future R package layout. */ }
+      }
+    }
+  }
+
+  async extractMacFramework({ installer, runtime, source, destination, executable }) {
+    if (this.platform !== "darwin") throw new Error("macOS package extraction is only available on macOS.");
+    const staging = path.posix.join(this.paths.base, `.${runtime}-package-${process.pid}-${Date.now()}`);
+    const expanded = path.posix.join(staging, "expanded");
+    const framework = path.posix.join(staging, "framework");
+    try {
+      await fs.rm(staging, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+      await fs.mkdir(staging, { recursive: true });
+      this.log(`Extracting the signed ${runtime === "r" ? "R" : "Python"} package into the application-managed directory.`);
+      await run("pkgutil", ["--expand-full", installer, expanded], { onLog: (message) => this.log(message) });
+      const payload = path.posix.join(expanded, source);
+      await requireFile(payload, `expanded ${runtime === "r" ? "R" : "Python"} framework payload`);
+      await fs.cp(payload, framework, { recursive: true, verbatimSymlinks: true });
+      await requireFile(path.posix.join(framework, executable), `extracted ${runtime === "r" ? "R" : "Python"} executable`);
+      this.assertManagedPath(destination);
+      await fs.mkdir(path.posix.dirname(destination), { recursive: true });
+      await fs.rm(destination, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+      await fs.rename(framework, destination);
+      await this.relocateMacFramework(runtime, destination);
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
     }
   }
 
@@ -678,7 +761,11 @@ if ($null -ne $key) {
       const before = await this.status();
       if (channel === "bundled" && before.runtimes.python.source === "local") this.log("Detected local Python. Installing the bundled Python separately in the application-managed directory.");
       const manifest = await this.manifest();
-      const candidate = await this.selectInstaller(manifest, "python", channel, options?.expectedVersion || "");
+      const bundledArchive = this.platform === "darwin" && this.arch === "arm64" && manifest.python.macArm64Archive;
+      if (bundledArchive && channel === "latest") throw new Error("The macOS managed Python channel is pinned to the Stata-compatible Python 3.11 runtime.");
+      const candidate = bundledArchive
+        ? { version: manifest.python.version, channel: "bundled", sourceUrl: "bundled payload", sha256: "" }
+        : await this.selectInstaller(manifest, "python", channel, options?.expectedVersion || "");
       const current = (await this.config()).installations?.python || {};
       await fs.mkdir(this.paths.base, { recursive: true });
       if (this.platform === "win32") {
@@ -704,16 +791,27 @@ if ($null -ne $key) {
         await run(this.paths.pythonBinary, ["-m", "ensurepip", "--upgrade"], { onLog: (message) => this.log(message) });
         await run(this.paths.pythonBinary, ["-m", "pip", "--version"], { onLog: (message) => this.log(message) });
       } else {
-        const frameworkPython = pythonFrameworkBinary(candidate.version);
-        const currentPython = await exists(frameworkPython);
+        const currentPython = await exists(this.paths.pythonBinary);
         const updateRequested = current.version && current.version !== candidate.version;
         if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
-          this.progress("python", "installing", "Installing the CPython framework.");
-          await run("osascript", ["-e", macInstallerCommand(candidate.installer)], { onLog: (message) => this.log(message) });
+          if (bundledArchive) {
+            this.progress("python", "installing", "Installing the isolated Python 3.11 runtime.");
+            await this.extractBundledPythonArchive(manifest.python, this.paths.pythonHome);
+          } else {
+            this.progress("python", "installing", "Extracting the CPython framework into the isolated application directory.");
+            await this.extractMacFramework({
+              installer: candidate.installer,
+              runtime: "python",
+              source: path.posix.join("Python_Framework.pkg", "Payload"),
+              destination: this.paths.pythonFramework,
+              executable: path.posix.join("Versions", "Current", "bin", "python3")
+            });
+          }
         }
-        await requireFile(frameworkPython, "system Python executable");
+        await requireFile(this.paths.pythonBinary, "managed Python executable");
+        await run(this.paths.pythonBinary, ["-c", "import ssl, sqlite3; print('Managed Python is ready.')"], { onLog: (message) => this.log(message) });
       }
-      await this.recordInstallation("python", { ...candidate, scope: this.platform === "win32" ? "managed" : "system" });
+      await this.recordInstallation("python", { ...candidate, scope: "managed" });
       this.log("Python is ready.");
       return this.status();
     });
@@ -723,6 +821,56 @@ if ($null -ne $key) {
     const python = status.runtimes.python;
     if (!python.installed || !python.executable) throw new Error("Install Python or make an existing Python available on PATH first.");
     return python;
+  }
+
+  async extractBundledPythonArchive(entry, destination) {
+    if (this.platform !== "darwin" || this.arch !== "arm64" || !entry?.macArm64Archive || !entry?.archiveRoot) {
+      throw new Error("This build is missing its bundled macOS Python runtime.");
+    }
+    const archive = path.posix.join(this.payloadRoot(), entry.macArm64Archive);
+    const extracted = path.posix.join(this.paths.base, entry.archiveRoot);
+    await requireFile(archive, "bundled isolated Python runtime");
+    this.assertManagedPath(destination);
+    this.assertManagedPath(extracted);
+    await fs.mkdir(this.paths.base, { recursive: true });
+    await fs.rm(destination, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+    await fs.rm(extracted, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+    await run("tar", ["-xzf", archive, "-C", this.paths.base], { onLog: (message) => this.log(message) });
+    await requireFile(path.posix.join(extracted, "bin", "python3"), "extracted isolated Python executable");
+    await fs.rename(extracted, destination);
+  }
+
+  async ensureMacStataPython(manifest) {
+    if (this.platform !== "darwin" || this.arch !== "arm64" || !manifest.python?.macArm64Archive || !manifest.python?.archiveRoot) {
+      throw new Error("This Stata CLI build is missing its compatible macOS Python runtime.");
+    }
+    let installedVersion = "";
+    if (await exists(this.paths.pythonBinary)) {
+      try {
+        installedVersion = (await capture(this.paths.pythonBinary, ["-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"])).trim();
+      } catch { /* Replace an incomplete managed runtime. */ }
+    }
+    if (installedVersion !== manifest.python.version) {
+      this.progress("stata", "python", `Installing the shared isolated Python ${manifest.python.version} runtime for Stata CLI.`);
+      await this.extractBundledPythonArchive(manifest.python, this.paths.pythonHome);
+      await this.recordInstallation("python", {
+        version: manifest.python.version,
+        channel: "bundled",
+        sourceUrl: "bundled payload",
+        sha256: "",
+        scope: "managed"
+      });
+    }
+    await requireFile(this.paths.pythonBinary, "shared Stata-compatible managed Python executable");
+    await run(this.paths.pythonBinary, ["-c", "import ssl; print('Shared Stata Python is ready.')"], { onLog: (message) => this.log(message) });
+    return { source: "managed", version: manifest.python.version, executable: this.paths.pythonBinary };
+  }
+
+  async removeLegacyStataPythonHome() {
+    if (!(await exists(this.paths.legacyStataPythonHome))) return;
+    this.assertManagedPath(this.paths.legacyStataPythonHome);
+    await fs.rm(this.paths.legacyStataPythonHome, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+    this.log("Removed the obsolete dedicated Stata Python runtime; stata-cli now uses the shared managed Python.");
   }
 
   async installJupyter(options = {}) {
@@ -749,9 +897,19 @@ if ($null -ne $key) {
         }
       }
       await fs.mkdir(this.paths.base, { recursive: true });
-      if (!(await exists(this.paths.jupyterBinary))) {
+      const hasJupyter = await exists(this.paths.jupyterBinary);
+      const hasJupyterPython = await exists(this.jupyterPythonBinary());
+      let jupyterPythonVersion = "";
+      if (hasJupyter && hasJupyterPython && this.platform === "darwin" && this.arch === "arm64" && python.source === "managed") {
+        try {
+          jupyterPythonVersion = (await capture(this.jupyterPythonBinary(), ["-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"])).trim();
+        } catch { /* Recreate an incomplete environment. */ }
+      }
+      const recreateJupyterEnvironment = !hasJupyter || !hasJupyterPython
+        || (this.platform === "darwin" && this.arch === "arm64" && python.source === "managed" && jupyterPythonVersion !== manifest.python.version);
+      if (recreateJupyterEnvironment) {
         if (await exists(this.paths.jupyterEnv)) {
-          this.log("Removing the incomplete managed Jupyter environment before recreating it.");
+          this.log("Removing the incomplete or incompatible managed Jupyter environment before recreating it.");
           this.assertManagedPath(this.paths.jupyterEnv);
           await this.stopManagedRuntimeProcesses(this.paths.jupyterEnv);
           await fs.rm(this.paths.jupyterEnv, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
@@ -818,11 +976,18 @@ if ($null -ne $key) {
           }
         }
       } else if (shouldInstall) {
-        this.progress("r", "installing", "Installing the R framework.");
-        await run("osascript", ["-e", macInstallerCommand(candidate.installer)], { onLog: (message) => this.log(message) });
+        this.progress("r", "installing", "Extracting the R framework into the isolated application directory.");
+        await this.extractMacFramework({
+          installer: candidate.installer,
+          runtime: "r",
+          source: path.posix.join("R-fw.pkg", "Payload", "R.framework"),
+          destination: this.paths.rFramework,
+          executable: path.posix.join("Resources", "bin", "R")
+        });
       }
       await requireFile(this.paths.rBinary, "R executable (check r-install.log for installer details)");
-      await this.recordInstallation("r", { ...candidate, scope: this.platform === "win32" ? "managed" : "system" });
+      if (this.platform === "darwin") await run(this.paths.rBinary, ["--version"], { onLog: (message) => this.log(message) });
+      await this.recordInstallation("r", { ...candidate, scope: "managed" });
       this.log("R is ready.");
       return this.status();
     });
@@ -833,25 +998,61 @@ if ($null -ne $key) {
     if (!isAbsolutePath(licensePath, this.platform)) throw new Error("Select the absolute path of the activated Stata license file.");
     await requireFile(licensePath, "selected Stata license file");
     if (!(await exists(installPath))) throw new Error("The selected Stata installation directory does not exist.");
+    await requireFile(this.stataPythonApiPath(installPath), "Stata Python API module (sfi.py)");
     await this.saveConfig({ stataInstallPath: installPath, stataLicensePath: licensePath });
     return this.status();
+  }
+
+  stataPythonApiPath(stataInstallPath) {
+    return this.platform === "win32"
+      ? path.win32.join(stataInstallPath, "ado", "base", "py", "sfi.py")
+      : path.posix.join(stataInstallPath, "ado", "base", "py", "sfi.py");
+  }
+
+  async configureStataPythonApi(stataInstallPath) {
+    const module = this.stataPythonApiPath(stataInstallPath);
+    await requireFile(module, "Stata Python API module (sfi.py)");
+    const moduleDirectory = this.platform === "win32" ? path.win32.dirname(module) : path.posix.dirname(module);
+    const script = [
+      "import pathlib, site, sys",
+      "target = pathlib.Path(site.getsitepackages()[0]) / 'runtime_provisioner_stata.pth'",
+      "target.write_text(sys.argv[1] + '\\n', encoding='utf-8')",
+      "print(target)"
+    ].join("; ");
+    this.progress("stata", "configuration", "Linking the licensed Stata Python API to the isolated stata-cli environment.");
+    await run(this.stataPythonBinary(), ["-c", script, moduleDirectory], { onLog: (message) => this.log(message) });
   }
 
   async installStataCli() {
     return this.exclusive("Installing managed stata-cli", "stata", async () => {
       const current = await this.status();
       if (current.legacy.present) throw new Error("Migrate the legacy shared environment before installing an independent stata-cli environment.");
-      const python = await this.pythonBootstrap(current);
       if (!current.stataReady) throw new Error("Select the licensed Stata installation and license file before installing stata-cli.");
       const manifest = await this.manifest();
+      const python = this.platform === "darwin" ? await this.ensureMacStataPython(manifest) : await this.pythonBootstrap(current);
+      if (this.platform === "darwin") await this.removeLegacyStataPythonHome();
       const wheelhouse = path.join(this.payloadRoot(), manifest.wheelhouse[platformKey(this.platform, this.arch)]);
       await requireFile(wheelhouse, "offline Python wheelhouse");
-      if (!(await exists(this.paths.stataCliBinary))) {
+      const expectedMinor = pythonMinorVersion(python.version);
+      let existingMinor = "";
+      if (await exists(this.stataPythonBinary())) {
+        try {
+          existingMinor = pythonMinorVersion(await capture(this.stataPythonBinary(), ["-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"]));
+        } catch { /* Recreate incomplete environments. */ }
+      }
+      const recreateEnvironment = !(await exists(this.paths.stataCliBinary)) || (expectedMinor && existingMinor !== expectedMinor);
+      if (recreateEnvironment) {
+        if (await exists(this.paths.stataEnv)) {
+          this.log("Replacing the previous stata-cli environment with the shared Stata-compatible Python runtime.");
+          this.assertManagedPath(this.paths.stataEnv);
+          await fs.rm(this.paths.stataEnv, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+        }
         this.progress("stata", "environment", "Creating the isolated stata-cli environment.");
         await run(python.executable, ["-m", "venv", this.paths.stataEnv], { onLog: (message) => this.log(message) });
       }
       this.progress("stata", "packages", "Installing bundled stata-cli.");
       await run(this.stataPythonBinary(), ["-m", "pip", "install", "--no-index", "--find-links", wheelhouse, "--upgrade", manifest.packages.stataCli], { onLog: (message) => this.log(message) });
+      await this.configureStataPythonApi(current.stataInstallPath);
       await this.recordInstallation("stata", {
         channel: "bundled",
         version: manifest.packages.stataCli.replace(/^stata-cli==/, ""),
@@ -869,9 +1070,12 @@ if ($null -ne $key) {
     if (!config.stataInstallPath || !config.stataLicensePath) throw new Error("Select the licensed Stata installation and license file first.");
     await requireFile(this.paths.stataCliBinary, "stata-cli executable");
     await requireFile(config.stataLicensePath, "selected Stata license file");
+    const stataPythonApi = this.stataPythonApiPath(config.stataInstallPath);
+    await requireFile(stataPythonApi, "Stata Python API module (sfi.py)");
+    const stataPythonDirectory = this.platform === "win32" ? path.win32.dirname(stataPythonApi) : path.posix.dirname(stataPythonApi);
     this.progress("stata", "validating", "Checking the selected Stata installation.");
     await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "detect"], {
-      env: { STATA_PATH: config.stataInstallPath },
+      env: { STATA_PATH: config.stataInstallPath, PYTHONPATH: `${stataPythonDirectory}${this.platform === "win32" ? ";" : ":"}${process.env.PYTHONPATH || ""}` },
       onLog: (message) => this.log(message)
     });
     return this.status();
@@ -944,7 +1148,7 @@ foreach ($process in $processes) {
         python: this.paths.pythonHome,
         jupyter: this.paths.jupyterEnv,
         r: this.paths.rHome,
-        stata: this.paths.stataEnv,
+      stata: this.paths.stataEnv,
         legacy: this.paths.legacyPythonEnv
       };
       if (selected.includes("python")) {

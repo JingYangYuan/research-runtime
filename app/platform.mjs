@@ -11,25 +11,31 @@ export function managedPaths(dataRoot, platform) {
   const targetPath = platform === "win32" ? path.win32 : path.posix;
   const base = targetPath.join(dataRoot, "managed-runtime");
   const pythonHome = targetPath.join(base, "python");
+  const pythonFramework = targetPath.join(pythonHome, "Python.framework");
   const jupyterEnv = targetPath.join(base, "jupyter-env");
   const stataEnv = targetPath.join(base, "stata-cli-env");
+  const legacyStataPythonHome = targetPath.join(base, "stata-python");
   const legacyPythonEnv = targetPath.join(base, "python-env");
   const rHome = targetPath.join(base, "R");
+  const rFramework = targetPath.join(rHome, "R.framework");
   return {
     base,
     downloadCache: targetPath.join(base, "downloads"),
     pythonHome,
+    pythonFramework,
     jupyterEnv,
     stataEnv,
+    legacyStataPythonHome,
     legacyPythonEnv,
     rHome,
+    rFramework,
     configFile: targetPath.join(dataRoot, "runtime-provisioner.json"),
     agentContextFile: targetPath.join(dataRoot, "AI_AGENT_RUNTIME_CONTEXT.md"),
     pythonInstallerLog: targetPath.join(base, "python-install.log"),
     rInstallerLog: targetPath.join(base, "r-install.log"),
     pythonBinary: platform === "win32"
       ? targetPath.join(pythonHome, "python.exe")
-      : "",
+      : targetPath.join(pythonHome, "bin", "python3"),
     stataCliBinary: platform === "win32"
       ? targetPath.join(stataEnv, "Scripts", "stata-cli.exe")
       : targetPath.join(stataEnv, "bin", "stata-cli"),
@@ -44,7 +50,7 @@ export function managedPaths(dataRoot, platform) {
       : targetPath.join(legacyPythonEnv, "bin", "stata-cli"),
     rBinary: platform === "win32"
       ? targetPath.join(rHome, "bin", "R.exe")
-      : "/Library/Frameworks/R.framework/Resources/bin/R"
+      : targetPath.join(rFramework, "Resources", "bin", "R")
   };
 }
 

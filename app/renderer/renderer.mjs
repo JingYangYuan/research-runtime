@@ -97,7 +97,7 @@ function installHint(id, runtime = currentStatus?.runtimes?.[id]) {
       : "先检查官方当前稳定版；确认后才会安装。";
   }
   if (runtime?.installed && runtime.source === "managed") {
-    return `当前为内置稳定版 ${runtime.version}。可重新安装以修复；如需更新，请选择在线最新版。`;
+    return `当前为应用隔离目录中的内置稳定版 ${runtime.version}。可重新安装或移除；不会改动本机环境。`;
   }
   if (runtime?.installed && runtime.source === "local") {
     return `已检测本机版本 ${runtime.version}。内置稳定版会安装到应用隔离目录，不会替换本机环境。`;
