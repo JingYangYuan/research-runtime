@@ -1,14 +1,16 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 4,
   "python": {
     "version": "3.12.10",
     "windowsInstaller": "python/python-3.12.10-amd64.exe",
-    "macInstaller": "python/python-3.12.10-macos11.pkg"
+    "macVersion": "3.11.15",
+    "macInstaller": "python/python-3.11.15-macos11.pkg"
   },
   "r": {
     "version": "4.5.3",
     "windowsInstaller": "r/R-4.5.3-win.exe",
-    "macInstaller": "r/R-4.5.3-macos.pkg"
+    "macArm64Installer": "r/R-4.5.3-arm64.pkg",
+    "macX64Installer": "r/R-4.5.3-x86_64.pkg"
   },
   "wheelhouse": {
     "win32-x64": "wheels/win32-x64",

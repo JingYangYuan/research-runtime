@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
+  MacUserEnvironment,
   createAgentRuntimeContext,
   includesPath,
   mergeManagedPathEntries,
@@ -50,4 +54,25 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, /--json data/);
   assert.match(context, /--graphs-dir/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
+});
+
+test("macOS shell integration preserves existing startup files and expands PATH", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "runtime-provisioner-test-"));
+  try {
+    await writeFile(path.join(home, ".zshrc"), "export EXISTING_SETTING=1\n", "utf8");
+    const environment = new MacUserEnvironment({ home });
+    await environment.write({
+      path: "/Library/Frameworks/Python.framework/Versions/3.12/bin:/managed/jupyter/bin",
+      stataPath: "/Applications/Stata/stata-se"
+    });
+    const fragment = await readFile(path.join(home, ".runtime-provisioner-path"), "utf8");
+    const zshrc = await readFile(path.join(home, ".zshrc"), "utf8");
+    assert.match(fragment, /export PATH='\/Library\/Frameworks\/Python\.framework\/Versions\/3\.12\/bin':'\/managed\/jupyter\/bin':"\$PATH"/);
+    assert.match(fragment, /export STATA_PATH='\/Applications\/Stata\/stata-se'/);
+    assert.match(zshrc, /EXISTING_SETTING=1/);
+    assert.match(zshrc, /runtime-provisioner managed PATH/);
+    assert.equal(await environment.isConfigured(), true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });

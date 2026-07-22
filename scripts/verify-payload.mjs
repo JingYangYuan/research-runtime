@@ -11,14 +11,15 @@ const manifest = JSON.parse(await readFile(path.join(payloadRoot, "manifest.json
 const key = platformKey(process.platform, process.arch);
 const required = [
   path.join(payloadRoot, manifest.python[pythonInstallerKey(process.platform)]),
-  path.join(payloadRoot, manifest.r[rInstallerKey(process.platform)]),
+  path.join(payloadRoot, manifest.r[rInstallerKey(process.platform, process.arch)]),
   path.join(payloadRoot, manifest.wheelhouse[key])
 ];
 
 for (const item of required) {
   await access(item).catch(() => { throw new Error(`Required offline payload is missing: ${item}`); });
 }
-const wheelFiles = await readdir(required[2]);
+const wheelhouse = path.join(payloadRoot, manifest.wheelhouse[key]);
+const wheelFiles = await readdir(wheelhouse);
 if (wheelFiles.filter((file) => file.endsWith(".whl")).length === 0) throw new Error("The offline wheelhouse contains no wheels.");
 for (const requirement of manifest.packages.jupyter) {
   if (!String(requirement).includes("==")) throw new Error(`Bundled Jupyter requirement must be pinned: ${requirement}`);

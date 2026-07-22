@@ -11,6 +11,7 @@
     "prepare:payload": "node scripts/prepare-payload.mjs",
     "verify:payload": "node scripts/verify-payload.mjs",
     "package:win": "pnpm verify:payload && electron-builder --win nsis --x64",
+    "package:mac": "pnpm verify:payload && electron-builder --mac dmg",
     "package:mac:x64": "pnpm verify:payload && electron-builder --mac dmg --x64",
     "package:mac:arm64": "pnpm verify:payload && electron-builder --mac dmg --arm64",
     "package": "electron-builder"
@@ -23,6 +24,7 @@
     "appId": "org.runtimeprovisioner.app",
     "productName": "科研运行时",
     "asar": true,
+    "npmRebuild": false,
     "directories": {
       "output": "release"
     },
@@ -54,6 +56,7 @@
       "perMachine": false
     },
     "mac": {
+      "icon": "assets/research-in-progress-icon.icns",
       "target": ["dmg"],
       "artifactName": "${productName}-${version}-${arch}.${ext}",
       "category": "public.app-category.developer-tools",

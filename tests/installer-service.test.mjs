@@ -8,8 +8,13 @@ import { InstallerService } from "../app/installer-service.mjs";
 
 const manifest = {
   schemaVersion: 2,
-  python: { version: "3.12.10", windowsInstaller: "python/py-setup.exe", macInstaller: "python/py-setup.pkg" },
-  r: { version: "4.5.3", windowsInstaller: "r/r-setup.exe", macInstaller: "r/r-setup.pkg" },
+  python: {
+    version: "3.12.10",
+    windowsInstaller: "python/py-setup.exe",
+    macVersion: "3.11.15",
+    macInstaller: "python/py-setup.pkg"
+  },
+  r: { version: "4.5.3", windowsInstaller: "r/r-setup.exe", macArm64Installer: "r/r-setup-arm64.pkg", macX64Installer: "r/r-setup-x64.pkg" },
   wheelhouse: {
     "win32-x64": "wheels/win32-x64",
     "darwin-x64": "wheels/darwin-x64",
@@ -74,10 +79,25 @@ function installMocks() {
     throw new Error("ENOENT");
   });
   mock.method(fs, "mkdir", async () => {});
+  mock.method(fs, "cp", async (source, destination) => {
+    const from = String(source);
+    const to = String(destination);
+    if (from.includes("Python_Framework.pkg")) existingPaths.add(path.posix.join(to, "Versions", "Current", "bin", "python3"));
+    if (from.includes("R-fw.pkg")) existingPaths.add(path.posix.join(to, "Resources", "bin", "R"));
+  });
   mock.method(fs, "writeFile", async (file, content) => {
     if (String(file).endsWith("runtime-provisioner.json.tmp")) configStore = String(content);
   });
-  mock.method(fs, "rename", async () => {});
+  mock.method(fs, "rename", async (source, destination) => {
+    const from = String(source);
+    const to = String(destination);
+    for (const entry of [...existingPaths]) {
+      if (sameOrChild(entry, from)) {
+        const relative = path.posix.relative(from, entry);
+        existingPaths.add(relative ? path.posix.join(to, relative) : to);
+      }
+    }
+  });
   mock.method(fs, "rm", async (file, options) => {
     removalCalls.push({ file: String(file), options });
     if (removeImpl) return removeImpl({ file: String(file), options });
@@ -115,6 +135,10 @@ function managed(...segments) {
 
 function payload(...segments) {
   return path.join("C:\\fake\\resources", "runtime-payload", ...segments);
+}
+
+function macPayload(...segments) {
+  return path.posix.join("/fake/resources", "runtime-payload", ...segments);
 }
 
 function managedPython() {
@@ -310,6 +334,7 @@ test("removes an incomplete Jupyter environment before recreating it", async () 
   installMocks();
   existingPaths.add(managedPython());
   existingPaths.add(managed("jupyter-env"));
+  existingPaths.add(jupyterBinary());
   existingPaths.add(payload("wheels", "win32-x64"));
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(jupyterPython());
@@ -319,7 +344,7 @@ test("removes an incomplete Jupyter environment before recreating it", async () 
   const { service, logs } = makeService();
   await service.installJupyter();
   assert.ok(removalCalls.some((call) => call.file === managed("jupyter-env")));
-  assert.ok(logs.some((line) => line.includes("incomplete managed Jupyter environment")));
+  assert.ok(logs.some((line) => line.includes("incomplete or incompatible managed Jupyter environment")));
   assert.equal(existingPaths.has(jupyterBinary()), true);
 });
 
@@ -329,6 +354,7 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   existingPaths.add(payload("wheels", "win32-x64"));
   existingPaths.add("C:\\Stata18");
   existingPaths.add("C:\\Stata18\\stata.lic");
+  existingPaths.add("C:\\Stata18\\ado\\base\\py\\sfi.py");
   configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
@@ -339,7 +365,42 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   await service.installStataCli();
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.includes(managed("stata-cli-env"))));
   assert.equal(spawnCalls.some((call) => call.args.includes(managed("jupyter-env"))), false);
+  assert.ok(spawnCalls.some((call) => call.command === stataPython() && call.args.some((arg) => arg.includes("runtime_provisioner_stata.pth"))));
+  assert.equal(spawnCalls.some((call) => call.args.includes("import sfi; print(sfi.__file__)")), false);
+  const validation = spawnCalls.find((call) => call.command === stataBinary() && call.args.includes("detect"));
+  assert.match(validation.options.env.PYTHONPATH, /^C:\\Stata18\\ado\\base\\py;/);
   assert.match(configStore, /"stata"/);
+});
+
+test("macOS Stata CLI reuses the shared managed Python and removes the obsolete dedicated runtime", async () => {
+  installMocks();
+  existingPaths.add(macPayload("python", "py-setup.pkg"));
+  try {
+    existingPaths.add(macPayload("wheels", "darwin-arm64"));
+    existingPaths.add("/Applications/Stata");
+    existingPaths.add("/Applications/Stata/stata.lic");
+    existingPaths.add("/Applications/Stata/ado/base/py/sfi.py");
+    existingPaths.add("/fake/appData/managed-runtime/stata-python");
+    existingPaths.add("/fake/appData/managed-runtime/stata-python/bin/python3");
+    configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "/Applications/Stata", stataLicensePath: "/Applications/Stata/stata.lic", installations: {} });
+    spawnImpl = (record) => {
+      if (record.command === "pkgutil" && record.args.includes(macPayload("python", "py-setup.pkg"))) {
+        existingPaths.add(`${record.args.at(-1)}/Python_Framework.pkg/Payload`);
+      }
+      if (record.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && record.args[1] === "venv") {
+        existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
+      }
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2")) {
+        existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
+      }
+      return fakeChild();
+    };
+    const { service } = makeService({ platform: "darwin", arch: "arm64" });
+    await service.installStataCli();
+    assert.ok(spawnCalls.some((call) => call.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && call.args.includes("/fake/appData/managed-runtime/stata-cli-env")));
+    assert.equal(spawnCalls.some((call) => call.command === "/fake/appData/managed-runtime/stata-python/bin/python3"), false);
+    assert.ok(removalCalls.some((call) => call.file === "/fake/appData/managed-runtime/stata-python"));
+  } finally { /* Fixture state is unchanged. */ }
 });
 
 test("runs the bundled R installer silently with a managed destination", async () => {
@@ -355,6 +416,28 @@ test("runs the bundled R installer silently with a managed destination", async (
   assert.ok(installer.args.includes("/VERYSILENT"));
   assert.ok(installer.args.some((arg) => arg === `"/DIR=${managed("R")}"`));
   assert.equal(installer.options.windowsVerbatimArguments, true);
+});
+
+test("extracts macOS Python and R package payloads into isolated managed directories", async () => {
+  installMocks();
+  const pythonInstaller = macPayload("python", "py-setup.pkg");
+  const rInstaller = macPayload("r", "r-setup-arm64.pkg");
+  existingPaths.add(pythonInstaller);
+  existingPaths.add(rInstaller);
+  configStore = JSON.stringify({ schemaVersion: 3, installations: {} });
+  spawnImpl = (record) => {
+    if (record.command === "pkgutil" && record.args.includes(pythonInstaller)) existingPaths.add(record.args.at(-1) + "/Python_Framework.pkg/Payload");
+    if (record.command === "pkgutil" && record.args.includes(rInstaller)) existingPaths.add(record.args.at(-1) + "/R-fw.pkg/Payload/R.framework");
+    return fakeChild();
+  };
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
+  await service.installPython();
+  await service.installR();
+  const installers = spawnCalls.filter((call) => call.command === "pkgutil" && call.args[0] === "--expand-full");
+  assert.deepEqual(installers.map((call) => call.args[1]), [pythonInstaller, rInstaller]);
+  assert.equal(spawnCalls.some((call) => call.command === "osascript"), false);
+  assert.ok(existingPaths.has("/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3"));
+  assert.ok(existingPaths.has("/fake/appData/managed-runtime/R/R.framework/Resources/bin/R"));
 });
 
 test("status distinguishes managed, local, system and legacy sources", async () => {
@@ -576,20 +659,43 @@ test("migrates a legacy shared environment without deleting the Python base or S
   assert.equal(config.stataInstallPath, "C:\\Stata18");
 });
 
-test("marks macOS vendor frameworks as system-level and non-removable", async () => {
+test("reports macOS frameworks extracted into the application directory as managed and removable", async () => {
   installMocks();
-  existingPaths.add("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12");
-  existingPaths.add("/Library/Frameworks/R.framework/Resources/bin/R");
+  existingPaths.add("/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3");
+  existingPaths.add("/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin");
+  existingPaths.add("/fake/appData/managed-runtime/R/R.framework/Resources/bin/R");
+  existingPaths.add("/fake/appData/managed-runtime/R/R.framework/Resources/bin");
   configStore = JSON.stringify({
     schemaVersion: 3,
-    installations: { python: { version: "3.12.10" }, r: { version: "4.5.3" } }
+    installations: { python: { version: "3.11.15" }, r: { version: "4.5.3" } }
   });
   const { service } = makeService({ platform: "darwin", arch: "arm64" });
   const status = await service.status();
-  assert.equal(status.runtimes.python.source, "system");
-  assert.equal(status.runtimes.r.source, "system");
-  assert.equal(status.runtimes.python.removable, false);
-  assert.equal(status.commandIntegration.supported, false);
+  assert.equal(status.runtimes.python.source, "managed");
+  assert.equal(status.runtimes.python.scope, "managed");
+  assert.equal(status.runtimes.r.source, "managed");
+  assert.equal(status.runtimes.r.scope, "managed");
+  assert.equal(status.runtimes.python.removable, true);
+  assert.equal(status.commandIntegration.supported, true);
+  assert.equal(status.commandIntegration.paths.find((entry) => entry.runtime === "python")?.path, "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin");
   assert.equal(environmentStore.writes.length, 0);
+});
+
+test("refuses to remove an external macOS framework", async () => {
+  installMocks();
+  existingPaths.add("/Library/Frameworks/R.framework");
+  existingPaths.add("/Library/Frameworks/R.framework/Resources/bin/R");
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
   await assert.rejects(service.removeManagedRuntimes({ targets: ["r"] }), /not an application-managed/);
+});
+
+test("removes only the isolated macOS R framework", async () => {
+  installMocks();
+  existingPaths.add("/fake/appData/managed-runtime/R/R.framework");
+  existingPaths.add("/fake/appData/managed-runtime/R/R.framework/Resources/bin/R");
+  configStore = JSON.stringify({ schemaVersion: 3, installations: { r: { version: "4.5.3", scope: "managed" } } });
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
+  await service.removeManagedRuntimes({ targets: ["r"] });
+  assert.ok(removalCalls.some((call) => call.file === "/fake/appData/managed-runtime/R"));
+  assert.equal(spawnCalls.some((call) => call.command === "osascript"), false);
 });
