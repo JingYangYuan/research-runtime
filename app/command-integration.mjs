@@ -1,4 +1,6 @@
 import childProcess from "node:child_process";
+import { access, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
 function runPowerShell(script) {
@@ -68,6 +70,56 @@ ${broadcastEnvironmentChange}
   }
 }
 
+const macMarkerStart = "# >>> runtime-provisioner managed PATH >>>";
+const macMarkerEnd = "# <<< runtime-provisioner managed PATH <<<";
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\\"'\\\"'")}'`;
+}
+
+function replaceMarkedBlock(content, block) {
+  const expression = new RegExp(`${macMarkerStart}[\\s\\S]*?${macMarkerEnd}\\n?`, "g");
+  return `${String(content || "").replace(expression, "").replace(/\s*$/, "\n")}${block}`;
+}
+
+/** Maintains a user-owned shell fragment without changing the system PATH. */
+export class MacUserEnvironment {
+  constructor({ home = os.homedir() } = {}) {
+    this.home = home;
+    this.fragment = path.posix.join(home, ".runtime-provisioner-path");
+    this.profiles = [".zprofile", ".zshrc", ".bash_profile", ".bashrc"].map((file) => path.posix.join(home, file));
+  }
+
+  async read() {
+    try { return { path: await readFile(this.fragment, "utf8"), stataPath: "" }; }
+    catch { return { path: "", stataPath: "" }; }
+  }
+
+  async write({ path: nextPath, stataPath }) {
+    const entries = String(nextPath || "").split(":").filter(Boolean);
+    const exports = entries.length ? `export PATH=${entries.map(shellQuote).join(":")}:"$PATH"\n` : "";
+    const stata = stataPath ? `export STATA_PATH=${shellQuote(stataPath)}\n` : "unset STATA_PATH\n";
+    await writeFile(this.fragment, `${exports}${stata}`, "utf8");
+    const block = `${macMarkerStart}\n[ -f ${shellQuote(this.fragment)} ] && . ${shellQuote(this.fragment)}\n${macMarkerEnd}\n`;
+    for (const profile of this.profiles) {
+      let content = "";
+      try { content = await readFile(profile, "utf8"); }
+      catch (error) { if (error?.code !== "ENOENT") throw error; }
+      await writeFile(profile, replaceMarkedBlock(content, block), "utf8");
+    }
+  }
+
+  async isConfigured() {
+    try {
+      await access(this.fragment);
+      const profileContents = await Promise.all(this.profiles.map(async (profile) => {
+        try { return await readFile(profile, "utf8"); } catch { return ""; }
+      }));
+      return profileContents.some((content) => content.includes(macMarkerStart) && content.includes(this.fragment));
+    } catch { return false; }
+  }
+}
+
 export function normalizeWindowsPath(value) {
   const trimmed = String(value || "").trim().replace(/^"|"$/g, "");
   if (!trimmed) return "";
@@ -98,13 +150,15 @@ export function removeManagedPathEntries(existingPath, pathsToRemove) {
   return pathEntries(existingPath).filter((entry) => !removed.has(normalizeWindowsPath(entry))).join(";");
 }
 
-export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, contextFile }) {
+export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, contextFile, platform = "win32" }) {
+  const targetPath = platform === "win32" ? path.win32 : path.posix;
+  const suffix = platform === "win32" ? ".exe" : "";
   const commandLines = paths.length
     ? paths.map((entry) => {
-      const executables = entry.label === "Python" ? [path.win32.join(entry.path, "python.exe")]
-        : entry.label === "Jupyter" ? [path.win32.join(entry.path, "jupyter.exe"), path.win32.join(entry.path, "jupyter-lab.exe"), path.win32.join(entry.path, "jupyter-notebook.exe")]
-          : entry.label === "Stata CLI" ? [path.win32.join(entry.path, "stata-cli.exe")]
-            : entry.label === "R" ? [path.win32.join(entry.path, "R.exe"), path.win32.join(entry.path, "Rscript.exe")]
+      const executables = entry.label === "Python" ? [targetPath.join(entry.path, `python${suffix}`)]
+        : entry.label === "Jupyter" ? [targetPath.join(entry.path, `jupyter${suffix}`), targetPath.join(entry.path, `jupyter-lab${suffix}`), targetPath.join(entry.path, `jupyter-notebook${suffix}`)]
+          : entry.label === "Stata CLI" ? [targetPath.join(entry.path, `stata-cli${suffix}`)]
+            : entry.label === "R" ? [targetPath.join(entry.path, `R${suffix}`), targetPath.join(entry.path, `Rscript${suffix}`)]
               : [entry.path];
       return `- **${entry.label}** — ${executables.map((file) => `\`${file}\``).join(", ")}`;
     }).join("\n")
@@ -113,7 +167,7 @@ export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, c
     ? `\n- ` + "`STATA_PATH`" + `: \`${stataInstallPath}\``
     : "";
   const stataEntry = paths.find((entry) => entry.label === "Stata CLI");
-  const stataCliPath = stataEntry ? path.win32.join(stataEntry.path, "stata-cli.exe") : "";
+  const stataCliPath = stataEntry ? targetPath.join(stataEntry.path, `stata-cli${suffix}`) : "";
   const bashStataCliPath = stataCliPath.replaceAll("\\", "/");
   const bashStataPath = String(stataInstallPath || "").replaceAll("\\", "/");
   const stataCli = runtimes.stata?.source === "managed" && stataInstallPath

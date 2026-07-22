@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -41,8 +41,8 @@ const urls = {
   pythonWindows: process.env.PYTHON_WIN_URL || "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
   pythonMac: process.env.PYTHON_MAC_URL || "https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg",
   rWindows: process.env.R_WIN_URL || "https://cran.r-project.org/bin/windows/base/old/4.5.3/R-4.5.3-win.exe",
-  rMacArm64: process.env.R_MAC_URL || "https://cran.r-project.org/bin/macosx/big-sur-arm64/base/R-4.5.3-arm64.pkg",
-  rMacX64: process.env.R_MAC_URL || "https://cran.r-project.org/bin/macosx/big-sur-x86_64/base/R-4.5.3-x86_64.pkg"
+  rMacArm64: process.env.R_MAC_ARM64_URL || "https://cran.r-project.org/bin/macosx/big-sur-arm64/base/R-4.5.3-arm64.pkg",
+  rMacX64: process.env.R_MAC_X64_URL || "https://cran.r-project.org/bin/macosx/big-sur-x86_64/base/R-4.5.3-x86_64.pkg"
 };
 
 if (platform === "win32") {
@@ -50,14 +50,29 @@ if (platform === "win32") {
   await download(urls.rWindows, path.join(payloadRoot, manifest.r.windowsInstaller));
 } else if (platform === "darwin") {
   await download(urls.pythonMac, path.join(payloadRoot, manifest.python.macInstaller));
-  await download(arch === "arm64" ? urls.rMacArm64 : urls.rMacX64, path.join(payloadRoot, manifest.r.macInstaller));
+  const rInstaller = arch === "arm64" ? manifest.r.macArm64Installer : manifest.r.macX64Installer;
+  await download(arch === "arm64" ? urls.rMacArm64 : urls.rMacX64, path.join(payloadRoot, rInstaller));
 } else {
   throw new Error("Only Windows x64 and macOS x64/arm64 payloads are supported.");
 }
 
 const wheelhouse = path.join(payloadRoot, manifest.wheelhouse[target]);
+// Wheels compiled for a different Python ABI can coexist by filename and make
+// an otherwise valid offline payload needlessly large. Recreate only this
+// target's generated wheelhouse on every prepare operation.
+await rm(wheelhouse, { recursive: true, force: true });
 await mkdir(wheelhouse, { recursive: true });
 const pipArgs = ["-m", "pip", "download", "--only-binary=:all:", "--dest", wheelhouse];
+const [pythonMajor, pythonMinor] = manifest.python.version.split(".");
+const targetPython = `${pythonMajor}.${pythonMinor}`;
+if (platform === "darwin") {
+  pipArgs.push(
+    "--platform", arch === "arm64" ? "macosx_11_0_arm64" : "macosx_10_9_x86_64",
+    "--implementation", "cp",
+    "--python-version", targetPython,
+    "--abi", `cp${pythonMajor}${pythonMinor}`
+  );
+}
 if (process.env.PIP_INDEX_URL) pipArgs.push("--index-url", process.env.PIP_INDEX_URL);
 pipArgs.push(...manifest.packages.jupyter, manifest.packages.stataCli);
 await run(python, pipArgs);

@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { assertOfficialHttps, resolveLatestJupyter, resolveLatestPython, resolveLatestR } from "./latest-release.mjs";
 import {
+  MacUserEnvironment,
   WindowsUserEnvironment,
   createAgentRuntimeContext,
   includesPath,
@@ -197,7 +198,9 @@ export class InstallerService {
     this.emitProgress = emitProgress;
     this.fetchImpl = fetchImpl;
     this.detectSystem = detectSystem;
-    this.environmentStore = environmentStore || (platform === "win32" ? new WindowsUserEnvironment() : null);
+    this.environmentStore = environmentStore || (platform === "win32"
+      ? new WindowsUserEnvironment()
+      : platform === "darwin" ? new MacUserEnvironment() : null);
     this.paths = managedPaths(appData, platform);
     this.running = false;
   }
@@ -238,26 +241,36 @@ export class InstallerService {
   }
 
   commandPathCandidates() {
-    if (this.platform !== "win32") return [];
-    return [
-      { runtime: "python", label: "Python", path: this.paths.pythonHome, commands: ["python"] },
-      { runtime: "jupyter", label: "Jupyter", path: path.win32.join(this.paths.jupyterEnv, "Scripts"), commands: ["jupyter", "jupyter-lab", "jupyter-notebook"] },
-      { runtime: "stata", label: "Stata CLI", path: path.win32.join(this.paths.stataEnv, "Scripts"), commands: ["stata-cli"] },
-      { runtime: "r", label: "R", path: path.win32.join(this.paths.rHome, "bin"), commands: ["R", "Rscript"] }
-    ];
+    if (this.platform === "win32") {
+      return [
+        { runtime: "python", label: "Python", path: this.paths.pythonHome, commands: ["python"] },
+        { runtime: "jupyter", label: "Jupyter", path: path.win32.join(this.paths.jupyterEnv, "Scripts"), commands: ["jupyter", "jupyter-lab", "jupyter-notebook"] },
+        { runtime: "stata", label: "Stata CLI", path: path.win32.join(this.paths.stataEnv, "Scripts"), commands: ["stata-cli"] },
+        { runtime: "r", label: "R", path: path.win32.join(this.paths.rHome, "bin"), commands: ["R", "Rscript"] }
+      ];
+    }
+    if (this.platform === "darwin") {
+      return [
+        { runtime: "python", label: "Python", path: path.posix.dirname(this.paths.pythonBinary), commands: ["python3"] },
+        { runtime: "jupyter", label: "Jupyter", path: path.posix.join(this.paths.jupyterEnv, "bin"), commands: ["jupyter", "jupyter-lab", "jupyter-notebook"] },
+        { runtime: "stata", label: "Stata CLI", path: path.posix.join(this.paths.stataEnv, "bin"), commands: ["stata-cli"] },
+        { runtime: "r", label: "R", path: path.posix.dirname(this.paths.rBinary), commands: ["R", "Rscript"] }
+      ];
+    }
+    return [];
   }
 
   async managedCommandPaths(status) {
     const candidates = this.commandPathCandidates();
     const available = await Promise.all(candidates.map(async (candidate) => {
       const runtime = status.runtimes[candidate.runtime];
-      return runtime?.source === "managed" && await exists(candidate.path) ? candidate : null;
+      return (runtime?.source === "managed" || runtime?.source === "system") && await exists(candidate.path) ? candidate : null;
     }));
     return available.filter(Boolean);
   }
 
   async commandIntegrationStatus(status, config) {
-    if (this.platform !== "win32") {
+    if (!this.environmentStore) {
       return { supported: false, scope: "", paths: [], isSynced: false, needsSync: false, contextFile: "" };
     }
     const paths = await this.managedCommandPaths(status);
@@ -279,8 +292,11 @@ export class InstallerService {
       };
     }
     const stataPath = status.runtimes.stata?.source === "managed" ? config.stataInstallPath || "" : "";
-    const pathsSynced = paths.every((entry) => includesPath(environment.path, entry.path));
-    const stataSynced = !stataPath || environment.stataPath === stataPath;
+    const mac = this.platform === "darwin";
+    const pathsSynced = mac
+      ? paths.every((entry) => environment.path.includes(entry.path)) && (typeof this.environmentStore.isConfigured === "function" ? await this.environmentStore.isConfigured() : false)
+      : paths.every((entry) => includesPath(environment.path, entry.path));
+    const stataSynced = mac ? !stataPath || environment.path.includes(stataPath) : !stataPath || environment.stataPath === stataPath;
     return {
       supported: true,
       scope: "user",
@@ -290,7 +306,7 @@ export class InstallerService {
       contextFile: this.paths.agentContextFile,
       stataPath,
       userPath: environment.path,
-      userStataPath: environment.stataPath
+      userStataPath: environment.stataPath || ""
     };
   }
 
@@ -299,12 +315,13 @@ export class InstallerService {
       paths: status.commandIntegration?.paths || [],
       runtimes: status.runtimes,
       stataInstallPath: status.commandIntegration?.stataPath || "",
-      contextFile: this.paths.agentContextFile
+      contextFile: this.paths.agentContextFile,
+      platform: this.platform
     });
   }
 
   async writeAgentContext(status) {
-    if (this.platform !== "win32") return;
+    if (!this.environmentStore) return;
     const content = this.agentContext(status);
     let previous = "";
     try {
@@ -317,7 +334,7 @@ export class InstallerService {
   }
 
   async syncCommandPaths() {
-    if (this.platform !== "win32") throw new Error("Command-line integration is available on Windows only.");
+    if (!this.environmentStore) throw new Error("Command-line integration is unavailable on this platform.");
     return this.exclusive("Syncing command-line integration", "system", async () => {
       const [status, config] = await Promise.all([this.status(), this.config()]);
       const integration = status.commandIntegration;
@@ -325,7 +342,9 @@ export class InstallerService {
       const environment = await this.environmentStore.read();
       const desiredPaths = integration.paths.map((entry) => entry.path);
       const ownedPaths = this.commandPathCandidates().map((entry) => entry.path);
-      const nextPath = mergeManagedPathEntries(environment.path, desiredPaths, ownedPaths);
+      const nextPath = this.platform === "darwin"
+        ? desiredPaths.join(":")
+        : mergeManagedPathEntries(environment.path, desiredPaths, ownedPaths);
       const nextStataPath = integration.stataPath || environment.stataPath;
       await this.environmentStore.write({ path: nextPath, stataPath: nextStataPath });
       await this.saveConfig({
@@ -335,13 +354,15 @@ export class InstallerService {
           stataPath: integration.stataPath || ""
         }
       });
-      this.log("Updated the current-user PATH. Open a new terminal to use the managed commands.");
+      this.log(this.platform === "darwin"
+        ? "Updated the current-user zsh/bash startup files. Open a new terminal to use the managed commands."
+        : "Updated the current-user PATH. Open a new terminal to use the managed commands.");
       return this.status();
     }, "Command-line integration synced.");
   }
 
   async cleanupCommandIntegration(removed) {
-    if (this.platform !== "win32" || !removed.length) return;
+    if (!this.environmentStore || !removed.length) return;
     const config = await this.config();
     const prior = config.commandIntegration || {};
     const configuredPaths = Array.isArray(prior.pathEntries) ? prior.pathEntries : [];
@@ -350,15 +371,16 @@ export class InstallerService {
     const shouldRemoveStataPath = removed.includes("stata") && prior.stataPath;
     if (!pathsToRemove.length && !shouldRemoveStataPath) return;
     const environment = await this.environmentStore.read();
-    const canRemoveStataPath = shouldRemoveStataPath && environment.stataPath === prior.stataPath;
+    const canRemoveStataPath = this.platform === "darwin" ? shouldRemoveStataPath : shouldRemoveStataPath && environment.stataPath === prior.stataPath;
+    const remainingPaths = configuredPaths.filter((candidate) => !pathsToRemove.includes(candidate));
     await this.environmentStore.write({
-      path: removeManagedPathEntries(environment.path, pathsToRemove),
-      stataPath: canRemoveStataPath ? undefined : environment.stataPath
+      path: this.platform === "darwin" ? remainingPaths.join(":") : removeManagedPathEntries(environment.path, pathsToRemove),
+      stataPath: canRemoveStataPath ? undefined : this.platform === "darwin" ? prior.stataPath || "" : environment.stataPath
     });
     await this.saveConfig({
       commandIntegration: {
         ...prior,
-        pathEntries: configuredPaths.filter((candidate) => !pathsToRemove.includes(candidate)),
+        pathEntries: remainingPaths,
         stataPath: canRemoveStataPath ? "" : prior.stataPath || ""
       }
     });
@@ -366,7 +388,7 @@ export class InstallerService {
   }
 
   async agentPrompt() {
-    if (this.platform !== "win32") throw new Error("AI Agent context is available on Windows only.");
+    if (!this.environmentStore) throw new Error("AI Agent context is unavailable on this platform.");
     const status = await this.status();
     return { text: this.agentContext(status), file: this.paths.agentContextFile };
   }
@@ -559,7 +581,7 @@ export class InstallerService {
 
   async bundledInstaller(manifest, runtime) {
     const entry = runtime === "python" ? manifest.python : manifest.r;
-    const key = runtime === "python" ? pythonInstallerKey(this.platform) : rInstallerKey(this.platform);
+    const key = runtime === "python" ? pythonInstallerKey(this.platform) : rInstallerKey(this.platform, this.arch);
     const installer = path.join(this.payloadRoot(), entry[key]);
     await requireFile(installer, `bundled ${runtime === "python" ? "Python" : "R"} installer`);
     return { installer, version: entry.version, channel: "bundled", sourceUrl: "bundled payload", sha256: "" };
@@ -645,10 +667,6 @@ if ($null -ne $key) {
     const repair = Boolean(options?.repair);
     return this.exclusive("Installing managed Python", "python", async () => {
       const before = await this.status();
-      if (channel === "bundled" && before.runtimes.python.source === "local" && this.platform !== "win32") {
-        this.log("Detected local Python. macOS installs Python as a shared system framework, so the local framework is kept unchanged.");
-        return before;
-      }
       if (channel === "bundled" && before.runtimes.python.source === "local") this.log("Detected local Python. Installing the bundled Python separately in the application-managed directory.");
       const manifest = await this.manifest();
       const candidate = await this.selectInstaller(manifest, "python", channel, options?.expectedVersion || "");
@@ -657,7 +675,7 @@ if ($null -ne $key) {
       if (this.platform === "win32") {
         const currentPython = await exists(this.paths.pythonBinary);
         const updateRequested = current.version && current.version !== candidate.version;
-        if (!currentPython || updateRequested || repair || (channel === "latest" && !current.version)) {
+        if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
           this.progress("python", "installing", "Installing CPython.");
           const installArguments = ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_pip=1", `TargetDir=${this.paths.pythonHome}`, "/log", this.paths.pythonInstallerLog];
           await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });
@@ -680,7 +698,7 @@ if ($null -ne $key) {
         const frameworkPython = pythonFrameworkBinary(candidate.version);
         const currentPython = await exists(frameworkPython);
         const updateRequested = current.version && current.version !== candidate.version;
-        if (!currentPython || updateRequested || repair || (channel === "latest" && !current.version)) {
+        if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
           this.progress("python", "installing", "Installing the CPython framework.");
           const script = `installer -pkg ${quotePosix(candidate.installer)} -target /`;
           await run("osascript", ["-e", `do shell script ${quotePosix(script)} with administrator privileges`], { onLog: (message) => this.log(message) });
@@ -769,10 +787,6 @@ if ($null -ne $key) {
     const repair = Boolean(options?.repair);
     return this.exclusive("Installing managed R", "r", async () => {
       const before = await this.status();
-      if (channel === "bundled" && before.runtimes.r.source === "local" && this.platform !== "win32") {
-        this.log("Detected local R. macOS installs R as a shared system framework, so the local framework is kept unchanged.");
-        return before;
-      }
       if (channel === "bundled" && before.runtimes.r.source === "local") this.log("Detected local R. Installing the bundled R separately in the application-managed directory.");
       const manifest = await this.manifest();
       const candidate = await this.selectInstaller(manifest, "r", channel, options?.expectedVersion || "");
@@ -780,7 +794,7 @@ if ($null -ne $key) {
       await fs.mkdir(this.paths.base, { recursive: true });
       const existing = await exists(this.paths.rBinary);
       const updateRequested = current.version && current.version !== candidate.version;
-      const shouldInstall = !existing || updateRequested || repair || (channel === "latest" && !current.version);
+      const shouldInstall = !existing || updateRequested || repair || !current.version || (channel === "latest" && !current.version);
       if (shouldInstall && this.platform === "win32") {
         this.progress("r", "installing", "Installing R.");
         const args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", `\"/DIR=${this.paths.rHome}\"`, `\"/LOG=${this.paths.rInstallerLog}\"`];

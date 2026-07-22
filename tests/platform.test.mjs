@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isAbsolutePath, managedPaths, platformKey, quotePosix } from "../app/platform.mjs";
+import { isAbsolutePath, managedPaths, platformKey, quotePosix, rInstallerKey } from "../app/platform.mjs";
 
 test("maps supported release targets", () => {
   assert.equal(platformKey("win32", "x64"), "win32-x64");
   assert.equal(platformKey("darwin", "x64"), "darwin-x64");
   assert.equal(platformKey("darwin", "arm64"), "darwin-arm64");
   assert.throws(() => platformKey("linux", "x64"));
+});
+
+test("uses architecture-specific macOS R installers", () => {
+  assert.equal(rInstallerKey("darwin", "arm64"), "macArm64Installer");
+  assert.equal(rInstallerKey("darwin", "x64"), "macX64Installer");
 });
 
 test("uses per-platform managed executable paths", () => {

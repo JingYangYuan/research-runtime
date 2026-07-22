@@ -11,7 +11,7 @@ const manifest = JSON.parse(await readFile(path.join(payloadRoot, "manifest.json
 const key = platformKey(process.platform, process.arch);
 const required = [
   path.join(payloadRoot, manifest.python[pythonInstallerKey(process.platform)]),
-  path.join(payloadRoot, manifest.r[rInstallerKey(process.platform)]),
+  path.join(payloadRoot, manifest.r[rInstallerKey(process.platform, process.arch)]),
   path.join(payloadRoot, manifest.wheelhouse[key])
 ];
 

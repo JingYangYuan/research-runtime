@@ -9,7 +9,7 @@ import { InstallerService } from "../app/installer-service.mjs";
 const manifest = {
   schemaVersion: 2,
   python: { version: "3.12.10", windowsInstaller: "python/py-setup.exe", macInstaller: "python/py-setup.pkg" },
-  r: { version: "4.5.3", windowsInstaller: "r/r-setup.exe", macInstaller: "r/r-setup.pkg" },
+  r: { version: "4.5.3", windowsInstaller: "r/r-setup.exe", macArm64Installer: "r/r-setup-arm64.pkg", macX64Installer: "r/r-setup-x64.pkg" },
   wheelhouse: {
     "win32-x64": "wheels/win32-x64",
     "darwin-x64": "wheels/darwin-x64",
@@ -576,7 +576,7 @@ test("migrates a legacy shared environment without deleting the Python base or S
   assert.equal(config.stataInstallPath, "C:\\Stata18");
 });
 
-test("marks macOS vendor frameworks as system-level and non-removable", async () => {
+test("marks macOS vendor frameworks as system-level and non-removable while offering user shell integration", async () => {
   installMocks();
   existingPaths.add("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12");
   existingPaths.add("/Library/Frameworks/R.framework/Resources/bin/R");
@@ -589,7 +589,7 @@ test("marks macOS vendor frameworks as system-level and non-removable", async ()
   assert.equal(status.runtimes.python.source, "system");
   assert.equal(status.runtimes.r.source, "system");
   assert.equal(status.runtimes.python.removable, false);
-  assert.equal(status.commandIntegration.supported, false);
+  assert.equal(status.commandIntegration.supported, true);
   assert.equal(environmentStore.writes.length, 0);
   await assert.rejects(service.removeManagedRuntimes({ targets: ["r"] }), /not an application-managed/);
 });

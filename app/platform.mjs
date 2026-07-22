@@ -54,9 +54,10 @@ export function pythonInstallerKey(platform) {
   throw new Error(`Unsupported platform: ${platform}`);
 }
 
-export function rInstallerKey(platform) {
+export function rInstallerKey(platform, arch) {
   if (platform === "win32") return "windowsInstaller";
-  if (platform === "darwin") return "macInstaller";
+  if (platform === "darwin" && arch === "arm64") return "macArm64Installer";
+  if (platform === "darwin" && arch === "x64") return "macX64Installer";
   throw new Error(`Unsupported platform: ${platform}`);
 }
 
