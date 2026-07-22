@@ -134,7 +134,7 @@ function managed(...segments) {
 }
 
 function payload(...segments) {
-  return path.join("C:\\fake\\resources", "runtime-payload", ...segments);
+  return path.win32.join("C:\\fake\\resources", "runtime-payload", ...segments);
 }
 
 function macPayload(...segments) {
