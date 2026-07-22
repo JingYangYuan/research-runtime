@@ -55,6 +55,7 @@
     },
     "mac": {
       "target": ["dmg"],
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "category": "public.app-category.developer-tools",
       "identity": null
     }
