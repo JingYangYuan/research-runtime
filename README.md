@@ -1,6 +1,6 @@
 # 科研运行时 / Research Runtime
 
-面向 Windows x64 与 macOS Apple Silicon 的本地科研运行时安装和管理工具。  
+面向 Windows x64 与 macOS Apple Silicon 的本地科研运行时安装和管理工具。
 A local runtime installer and manager for Windows x64 and macOS Apple Silicon.
 
 ## 中文
