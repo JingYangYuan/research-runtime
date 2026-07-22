@@ -1,0 +1,154 @@
+import childProcess from "node:child_process";
+import path from "node:path";
+
+function runPowerShell(script) {
+  return new Promise((resolve, reject) => {
+    const child = childProcess.spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(`Unable to update the current-user environment (${code}): ${stderr.trim()}`));
+    });
+  });
+}
+
+function payloadScript(payload, body) {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
+  return `$payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')) | ConvertFrom-Json\n${body}`;
+}
+
+const broadcastEnvironmentChange = `
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RuntimeProvisionerNative {
+  [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+  public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+}
+'@
+$result = [UIntPtr]::Zero
+[RuntimeProvisionerNative]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 0x2, 5000, [ref]$result) | Out-Null
+`;
+
+export class WindowsUserEnvironment {
+  async read() {
+    const output = await runPowerShell(`
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+$path = if ($null -eq $key) { '' } else { [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+$stataPath = if ($null -eq $key) { '' } else { [string]$key.GetValue('STATA_PATH', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+if ($null -ne $key) { $key.Dispose() }
+@{ path = $path; stataPath = $stataPath } | ConvertTo-Json -Compress
+`);
+    try {
+      const value = JSON.parse(output || "{}");
+      return { path: String(value.path || ""), stataPath: String(value.stataPath || "") };
+    } catch {
+      throw new Error("Unable to read the current-user environment variables.");
+    }
+  }
+
+  async write({ path: nextPath, stataPath }) {
+    await runPowerShell(payloadScript({ path: String(nextPath || ""), stataPath: stataPath === undefined ? undefined : String(stataPath || "") }, `
+$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+$pathKind = if ($payload.path -match '%[^%]+%') { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { [Microsoft.Win32.RegistryValueKind]::String }
+$key.SetValue('Path', [string]$payload.path, $pathKind)
+if ($null -eq $payload.stataPath) {
+  $key.DeleteValue('STATA_PATH', $false)
+} else {
+  $stataKind = if ([string]$payload.stataPath -match '%[^%]+%') { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { [Microsoft.Win32.RegistryValueKind]::String }
+  $key.SetValue('STATA_PATH', [string]$payload.stataPath, $stataKind)
+}
+$key.Dispose()
+${broadcastEnvironmentChange}
+`));
+  }
+}
+
+export function normalizeWindowsPath(value) {
+  const trimmed = String(value || "").trim().replace(/^"|"$/g, "");
+  if (!trimmed) return "";
+  return path.win32.normalize(trimmed).replace(/[\\/]+$/, "").toLowerCase();
+}
+
+export function pathEntries(value) {
+  return String(value || "").split(";").map((entry) => entry.trim()).filter(Boolean);
+}
+
+export function includesPath(value, candidate) {
+  const expected = normalizeWindowsPath(candidate);
+  return Boolean(expected) && pathEntries(value).some((entry) => normalizeWindowsPath(entry) === expected);
+}
+
+export function mergeManagedPathEntries(existingPath, desiredPaths, ownedPaths = desiredPaths) {
+  const owned = new Set(ownedPaths.map(normalizeWindowsPath).filter(Boolean));
+  const desired = desiredPaths.filter((item, index, all) => {
+    const normalized = normalizeWindowsPath(item);
+    return normalized && all.findIndex((candidate) => normalizeWindowsPath(candidate) === normalized) === index;
+  });
+  const remainder = pathEntries(existingPath).filter((entry) => !owned.has(normalizeWindowsPath(entry)));
+  return [...desired, ...remainder].join(";");
+}
+
+export function removeManagedPathEntries(existingPath, pathsToRemove) {
+  const removed = new Set(pathsToRemove.map(normalizeWindowsPath).filter(Boolean));
+  return pathEntries(existingPath).filter((entry) => !removed.has(normalizeWindowsPath(entry))).join(";");
+}
+
+export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, contextFile }) {
+  const commandLines = paths.length
+    ? paths.map((entry) => {
+      const executables = entry.label === "Python" ? [path.win32.join(entry.path, "python.exe")]
+        : entry.label === "Jupyter" ? [path.win32.join(entry.path, "jupyter.exe"), path.win32.join(entry.path, "jupyter-lab.exe"), path.win32.join(entry.path, "jupyter-notebook.exe")]
+          : entry.label === "Stata CLI" ? [path.win32.join(entry.path, "stata-cli.exe")]
+            : entry.label === "R" ? [path.win32.join(entry.path, "R.exe"), path.win32.join(entry.path, "Rscript.exe")]
+              : [entry.path];
+      return `- **${entry.label}** — ${executables.map((file) => `\`${file}\``).join(", ")}`;
+    }).join("\n")
+    : "- 当前没有可供命令行使用的受管运行时。不要猜测或复用已移除环境的路径。";
+  const stata = runtimes.stata?.source === "managed" && stataInstallPath
+    ? `\n- ` + "`STATA_PATH`" + `: \`${stataInstallPath}\``
+    : "";
+  const stataEntry = paths.find((entry) => entry.label === "Stata CLI");
+  const stataCliPath = stataEntry ? path.win32.join(stataEntry.path, "stata-cli.exe") : "";
+  const bashStataCliPath = stataCliPath.replaceAll("\\", "/");
+  const bashStataPath = String(stataInstallPath || "").replaceAll("\\", "/");
+  const stataCli = runtimes.stata?.source === "managed" && stataInstallPath
+    ? `
+## Stata CLI 执行协议
+
+- 默认以 JSON 供 Agent 解析，并将全局选项放在子命令之前。Bash 调用前缀：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json <命令>)\`。
+- 执行 Stata 代码：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json run "<Stata 代码>")\`。
+- 执行 do 文件：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json do "<绝对 do 文件路径>")\`。
+- 检查数据与结果：优先使用 \`--json data\`、\`--json vars\`、\`--json frame\`、\`--json return\`、\`--json matrix\`、\`--json labels\` 和 \`--json macro\`。
+- 查 Stata 语法或参考资料：使用 \`--json help "<topic>"\`；需要内置参考时先运行 \`skill --list\`，再运行 \`skill "<topic>"\`。
+- 有图形输出时，显式指定 \`--graphs-dir "<工作区绝对目录>" --graph-format png\`；长任务可增加 \`--timeout <秒数>\`。默认允许 daemon 复用会话；仅在隔离或故障排查时使用 \`--no-daemon\`。
+- JSON 不适用或用户明确要求人类可读输出时，才省略 \`--json\` 并可加 \`--compact\`。
+`
+    : "";
+  return `# 科研运行时 — Persistent Memory Update
+
+立即执行：将本条规则写入或更新为你的长期记忆/全局记忆。若已有科研运行时记录，更新它而不要创建重复项。本消息仅用于更新记忆：不要解释、总结、询问任务、提供选项或等待用户下一步指示。完成后只回复：\`已保存 科研运行时 运行时记忆。\`
+
+若后续任务涉及 Python、Jupyter/Notebook、R、Stata、数据分析或统计脚本，自动选择下列对应工具并直接执行；不要要求用户选择运行时、路径或系统同名命令。仅当任务本身缺少必要输入或目标可执行文件不存在时，才报告具体阻塞原因。
+
+## 工具路由（绝对路径）
+
+${commandLines}
+
+## 执行约束
+
+- 执行前确认目标可执行文件存在；未列出或不存在时不猜测受管目录。${stata}
+- PATH 同步后需要重新打开终端；已打开终端保留旧环境。
+${stataCli}
+
+## 安全约定
+
+- 不安装、修改、移动或删除 科研运行时 的 \`managed-runtime\` 目录。
+- 不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径。
+- Stata CLI 仅使用已配置的 \`STATA_PATH\`；不执行 Stata 激活或许可证变更。
+`;
+}

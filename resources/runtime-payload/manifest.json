@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "python": {
+    "version": "3.12.10",
+    "windowsInstaller": "python/python-3.12.10-amd64.exe",
+    "macInstaller": "python/python-3.12.10-macos11.pkg"
+  },
+  "r": {
+    "version": "4.5.3",
+    "windowsInstaller": "r/R-4.5.3-win.exe",
+    "macInstaller": "r/R-4.5.3-macos.pkg"
+  },
+  "wheelhouse": {
+    "win32-x64": "wheels/win32-x64",
+    "darwin-x64": "wheels/darwin-x64",
+    "darwin-arm64": "wheels/darwin-arm64"
+  },
+  "packages": {
+    "jupyter": ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"],
+    "stataCli": "stata-cli==0.5.2"
+  }
+}

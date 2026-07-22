@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>科研运行时</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div class="identity">
+          <p class="kicker">LOCAL RESEARCH TOOLCHAIN</p>
+          <h1>科研运行时</h1>
+          <p class="lede">管理本应用创建的 Python、Jupyter、R 与 Stata CLI 环境。</p>
+        </div>
+        <div class="header-tools">
+          <p class="inventory" id="inventory" aria-live="polite">正在读取环境…</p>
+          <button class="button quiet" id="open-folder">打开受管目录</button>
+        </div>
+      </header>
+
+      <p id="feedback" class="feedback" role="alert" hidden></p>
+
+      <section class="environment-section" aria-labelledby="environment-heading">
+        <div class="section-heading">
+          <div>
+            <p class="section-label">ENVIRONMENT INVENTORY</p>
+            <h2 id="environment-heading">环境清单</h2>
+          </div>
+        </div>
+
+        <section class="legacy-notice" id="legacy-notice" hidden aria-labelledby="legacy-heading">
+          <div>
+            <p class="section-label">LEGACY ENVIRONMENT FOUND</p>
+            <h2 id="legacy-heading">旧版共享环境需要迁移</h2>
+            <p>此前的 Jupyter 与 Stata CLI 共用一个环境。迁移会移除旧环境，保留 Python、下载缓存、日志与 Stata 路径，然后可分别重新安装。</p>
+          </div>
+          <button class="button danger" id="migrate-legacy">开始迁移</button>
+        </section>
+
+        <div class="runtime-list">
+          <article class="runtime-row" id="python-row" data-runtime="python">
+            <div class="runtime-main">
+              <div class="runtime-title"><h3>Python</h3><p id="python-version" class="version">读取版本信息…</p><span id="python-source" class="status-pill">检查中</span></div>
+              <p id="python-note" class="runtime-note">用于创建应用隔离环境。</p>
+            </div>
+            <div class="runtime-control">
+              <div class="channel-picker" role="group" aria-label="Python 安装来源">
+                <button type="button" class="channel selected" data-runtime="python" data-channel="bundled" aria-pressed="true">内置稳定版</button>
+                <button type="button" class="channel" data-runtime="python" data-channel="latest" aria-pressed="false">在线最新版</button>
+              </div>
+              <p id="python-progress" class="progress-copy">默认使用内置稳定版。</p>
+              <div class="runtime-actions">
+                <button class="button primary" id="install-python">安装 Python</button>
+                <button class="button danger" id="remove-python" hidden>移除</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="runtime-row" id="jupyter-row" data-runtime="jupyter">
+            <div class="runtime-main">
+              <div class="runtime-title"><h3>Jupyter</h3><p id="jupyter-version" class="version">读取版本信息…</p><span id="jupyter-source" class="status-pill">检查中</span></div>
+              <p id="jupyter-note" class="runtime-note">独立环境，使用可用的 Python 解释器。</p>
+            </div>
+            <div class="runtime-control">
+              <div class="channel-picker" role="group" aria-label="Jupyter 安装来源">
+                <button type="button" class="channel selected" data-runtime="jupyter" data-channel="bundled" aria-pressed="true">内置稳定版</button>
+                <button type="button" class="channel" data-runtime="jupyter" data-channel="latest" aria-pressed="false">在线最新版</button>
+              </div>
+              <p id="jupyter-progress" class="progress-copy">默认使用内置稳定版。</p>
+              <div class="runtime-actions">
+                <button class="button primary" id="install-jupyter">安装 Jupyter</button>
+                <button class="button danger" id="remove-jupyter" hidden>移除</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="runtime-row" id="r-row" data-runtime="r">
+            <div class="runtime-main">
+              <div class="runtime-title"><h3>R</h3><p id="r-version" class="version">读取版本信息…</p><span id="r-source" class="status-pill">检查中</span></div>
+              <p id="r-note" class="runtime-note">独立的统计计算运行时。</p>
+            </div>
+            <div class="runtime-control">
+              <div class="channel-picker" role="group" aria-label="R 安装来源">
+                <button type="button" class="channel selected" data-runtime="r" data-channel="bundled" aria-pressed="true">内置稳定版</button>
+                <button type="button" class="channel" data-runtime="r" data-channel="latest" aria-pressed="false">在线最新版</button>
+              </div>
+              <p id="r-progress" class="progress-copy">默认使用内置稳定版。</p>
+              <div class="runtime-actions">
+                <button class="button primary" id="install-r">安装 R</button>
+                <button class="button danger" id="remove-r" hidden>移除</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="runtime-row" id="stata-row" data-runtime="stata">
+            <div class="runtime-main">
+              <div class="runtime-title"><h3>Stata CLI</h3><p id="stata-version" class="version">需 Stata 17+ 与有效许可证</p><span id="stata-source" class="status-pill">检查中</span></div>
+              <p id="stata-note" class="runtime-note">仅安装开源 CLI；不会复制、激活或移除 Stata。</p>
+            </div>
+            <div class="runtime-control stata-control">
+              <p id="stata-progress" class="progress-copy">先配置授权位置，再安装独立 CLI 环境。</p>
+              <div class="runtime-actions">
+                <button class="button quiet" id="toggle-stata-settings" aria-expanded="false" aria-controls="stata-settings">配置授权</button>
+                <button class="button primary" id="install-stata-cli">安装 Stata CLI</button>
+                <button class="button danger" id="remove-stata" hidden>移除</button>
+              </div>
+            </div>
+            <div class="stata-settings" id="stata-settings" hidden>
+              <label>Stata 安装目录
+                <span class="path-input"><input id="stata-install" readonly placeholder="请选择已有 Stata 安装目录" /><button class="button quiet" id="pick-stata-install">浏览</button></span>
+              </label>
+              <label>已激活许可证文件
+                <span class="path-input"><input id="stata-license" readonly placeholder="请选择 stata.lic 或许可证文件" /><button class="button quiet" id="pick-stata-license">浏览</button></span>
+              </label>
+              <button class="button primary" id="save-stata">保存并验证</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="command-integration" id="command-integration" aria-labelledby="command-integration-heading" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="section-label">COMMAND-LINE INTEGRATION</p>
+            <h2 id="command-integration-heading">命令行与 AI Agent</h2>
+          </div>
+          <p id="command-integration-status">正在检查当前用户 PATH…</p>
+        </div>
+        <div class="integration-card">
+          <p>同步后，新打开的终端会优先识别本应用受管的命令。不会修改系统 PATH 或许可证文件。</p>
+          <ul id="command-integration-paths" class="integration-paths"></ul>
+          <p class="context-file">AI Agent 记忆导入提示词：<code id="agent-context-file"></code></p>
+          <div class="runtime-actions">
+            <button class="button primary" id="sync-command-paths">同步到当前用户 PATH</button>
+            <button class="button quiet" id="copy-agent-prompt">复制 AI Agent 记忆提示词</button>
+            <button class="button quiet" id="open-agent-prompt">打开记忆提示词文件</button>
+          </div>
+        </div>
+      </section>
+
+      <details class="log-section" id="log-panel">
+        <summary><span>安装与操作日志</span><span class="summary-hint" id="log-toggle-hint">点击展开</span></summary>
+        <pre id="log" aria-live="polite">等待操作。\n</pre>
+      </details>
+    </main>
+
+    <dialog id="remove-dialog" aria-labelledby="remove-dialog-title" aria-describedby="remove-dialog-copy">
+      <form method="dialog" class="dialog-content">
+        <p class="section-label">REMOVE MANAGED ENVIRONMENT</p>
+        <h2 id="remove-dialog-title">移除受管环境</h2>
+        <p id="remove-dialog-copy">将删除应用管理的文件。</p>
+        <p class="dialog-preserve">将保留下载缓存、安装日志、Stata 安装目录和许可证路径。</p>
+        <div class="dialog-actions">
+          <button class="button quiet" value="cancel">取消</button>
+          <button class="button danger" id="confirm-remove" value="default">确认移除</button>
+        </div>
+      </form>
+    </dialog>
+
+      <dialog id="online-dialog" aria-labelledby="online-dialog-title" aria-describedby="online-dialog-copy">
+      <form method="dialog" class="dialog-content">
+        <p class="section-label">OFFICIAL ONLINE VERSION</p>
+        <h2 id="online-dialog-title">确认在线安装</h2>
+        <p id="online-dialog-copy">已读取官方当前稳定版本。</p>
+        <dl class="version-check" id="online-version-check">
+          <div><dt>当前</dt><dd id="online-current-version">未安装</dd></div>
+          <div><dt>官方版本</dt><dd id="online-available-version">读取中</dd></div>
+        </dl>
+        <p class="dialog-preserve">检查不会修改环境；只有确认后才会开始安装或更新。</p>
+        <div class="dialog-actions">
+          <button class="button quiet" value="cancel">取消</button>
+          <button class="button primary" id="confirm-online" value="default">确认安装</button>
+        </div>
+      </form>
+      </dialog>
+
+      <dialog id="path-sync-dialog" aria-labelledby="path-sync-dialog-title" aria-describedby="path-sync-dialog-copy">
+        <form method="dialog" class="dialog-content">
+          <p class="section-label">COMMAND-LINE INTEGRATION</p>
+          <h2 id="path-sync-dialog-title">同步新命令到 PATH？</h2>
+          <p id="path-sync-dialog-copy">安装已完成。同步后，新打开的终端将优先使用本应用受管的命令。</p>
+          <p class="dialog-preserve">仅修改当前 Windows 用户的 PATH；不会修改系统 PATH 或许可证文件。</p>
+          <div class="dialog-actions">
+            <button class="button quiet" value="cancel">暂不处理</button>
+            <button class="button primary" id="confirm-path-sync" value="default">同步 PATH</button>
+          </div>
+        </form>
+      </dialog>
+
+    <script type="module" src="./renderer.mjs"></script>
+  </body>
+</html>
