@@ -76,6 +76,7 @@ function setBusy(button, busy, label) {
 }
 
 function bundledTarget(runtime) {
+  if (runtime === "stata") return "适配版 stata-cli";
   const target = currentStatus?.availableVersions?.[runtime];
   if (!target) return "内置锁定版本";
   if (Array.isArray(target)) {
@@ -88,7 +89,7 @@ function bundledTarget(runtime) {
 function installHint(id, runtime = currentStatus?.runtimes?.[id]) {
   if (id === "stata") {
     return runtime?.installed && runtime.source === "managed"
-      ? `已安装内置稳定版：${runtime.version}。可重新安装以修复。`
+      ? "已适配 stata-cli。可重新安装以修复。"
       : `内置稳定版将安装：${bundledTarget("stata")}。`;
   }
   if (channels[id] === "latest") {
@@ -159,7 +160,9 @@ function renderRuntime(id, runtime) {
   source.textContent = sourceNames[runtime.source] || "";
   source.hidden = runtime.source === "none";
   source.className = `status-pill ${runtime.source}`;
-  version.textContent = runtime.installed ? `已安装 ${runtime.version}` : runtime.source === "legacy" ? "等待迁移" : "尚未安装";
+  version.textContent = runtime.installed
+    ? id === "stata" ? "已适配 stata-cli" : `已安装 ${runtime.version}`
+    : runtime.source === "legacy" ? "等待迁移" : "尚未安装";
   note.textContent = runtimeNote(id, runtime);
   if (install) {
     install.textContent = actionLabel(id, runtime);

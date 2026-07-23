@@ -502,7 +502,9 @@ export class InstallerService {
         installed: true,
         source: "managed",
         removable: true,
-        version: stataRecord.version || manifest?.packages?.stataCli?.replace(/^stata-cli==/, "") || "",
+        // Keep the package release number in the installation record for
+        // upgrades, but do not surface an implementation version to users.
+        version: "适配版 stata-cli",
         channel: "bundled",
         executable: this.paths.stataCliBinary,
         dependsOn: stataRecord.pythonSource === "managed" ? ["python"] : []
@@ -560,7 +562,7 @@ export class InstallerService {
         python: { name: "Python", version: manifest.python.version },
         jupyter: requirements(manifest.packages.jupyter).map(packageVersion),
         r: { name: "R", version: manifest.r.version },
-        stata: packageVersion(manifest.packages.stataCli)
+        stata: { name: "适配版 stata-cli", version: "" }
       } : null,
       stataInstallPath: config.stataInstallPath || "",
       stataLicensePath: config.stataLicensePath || "",

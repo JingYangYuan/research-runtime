@@ -470,6 +470,7 @@ test("status distinguishes managed, local, system and legacy sources", async () 
   assert.deepEqual(status.runtimes.python.dependents, ["jupyter", "stata"]);
   assert.equal(status.runtimes.jupyter.removable, true);
   assert.equal(status.runtimes.stata.removable, true);
+  assert.equal(status.runtimes.stata.version, "适配版 stata-cli");
   assert.equal(status.runtimes.r.removable, true);
   assert.equal(status.legacy.present, false);
   assert.deepEqual(status.availableVersions.python, { name: "Python", version: "3.12.10" });
