@@ -174,7 +174,7 @@ export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, c
     ? `
 ## Stata CLI 执行协议
 
-- 此内置补丁版直接调用 Stata 的控制台 batch 二进制（macOS 为 \`stata-mp -b do\`），不依赖 PyStata。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
+- 此内置补丁版直接调用 Stata 的控制台 batch 二进制，不依赖 PyStata。\`stata-cli\` 会根据当前操作系统和所选安装目录自动选择可用的 MP、SE、BE 或标准 Stata；不要在 Agent 命令中硬编码 \`stata-mp\`、\`-b do\` 或 Windows 参数。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
 - 首次或会话不存在时，先运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon start)\`。注意：\`--stata-path\` 不能放在 \`daemon start\` 之后。
 - 执行 Stata 代码：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json run "<Stata 代码>")\`。
 - 内联代码一行一条 Stata 命令，使用换行分隔；复杂分析优先写入绝对路径的 \`.do\` 文件后执行，不要用 shell 风格分号串联 Stata 命令。
