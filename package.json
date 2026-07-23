@@ -43,7 +43,7 @@
     ],
     "win": {
       "icon": "assets/research-in-progress-icon.ico",
-      "artifactName": "research-runtime-${version}-windows-${arch}-setup.${ext}",
+      "artifactName": "research-runtime-${version}-windows-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
