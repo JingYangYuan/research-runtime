@@ -10,10 +10,10 @@
     "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs tests/stata-cli-batch.test.mjs",
     "prepare:payload": "node scripts/prepare-payload.mjs",
     "verify:payload": "node scripts/verify-payload.mjs",
-    "package:win": "pnpm verify:payload && electron-builder --win nsis --x64",
-    "package:mac": "pnpm verify:payload && electron-builder --mac dmg",
-    "package:mac:x64": "pnpm verify:payload && electron-builder --mac dmg --x64",
-    "package:mac:arm64": "pnpm verify:payload && electron-builder --mac dmg --arm64",
+    "package:win": "pnpm verify:payload && electron-builder --publish never --win nsis --x64",
+    "package:mac": "pnpm verify:payload && electron-builder --publish never --mac dmg",
+    "package:mac:x64": "pnpm verify:payload && electron-builder --publish never --mac dmg --x64",
+    "package:mac:arm64": "pnpm verify:payload && electron-builder --publish never --mac dmg --arm64",
     "package": "electron-builder"
   },
   "devDependencies": {
