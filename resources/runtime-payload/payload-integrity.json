@@ -337,7 +337,7 @@
         },
         {
           "file": "wheels/win32-x64/stata_cli-0.5.2.post4-py3-none-any.whl",
-          "sha256": "cfe2379230d98a8f94968135b641535fcde9b9520a4b9316a08b35628f5b573c"
+          "sha256": "ebd539b1bd08e3656816b4ee4c910be471350fea55524ff2890c9d09354c954d"
         },
         {
           "file": "wheels/win32-x64/terminado-0.18.1-py3-none-any.whl",

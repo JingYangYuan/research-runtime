@@ -65,20 +65,17 @@ ipcMain.handle("runtime:copy-agent-prompt", async () => {
   return { file: prompt.file };
 });
 ipcMain.handle("runtime:open-agent-prompt", () => installer.openAgentContext(shell));
-ipcMain.handle("runtime:pick-stata-install", async (event) => {
-  const parent = BrowserWindow.fromWebContents(event.sender) || windowRef;
-  const result = await dialog.showOpenDialog(parent, { properties: ["openDirectory"] });
-  return result.canceled ? "" : result.filePaths[0];
-});
-ipcMain.handle("runtime:pick-stata-license", async (event) => {
+ipcMain.handle("runtime:pick-stata-executable", async (event) => {
   const parent = BrowserWindow.fromWebContents(event.sender) || windowRef;
   const result = await dialog.showOpenDialog(parent, {
     properties: ["openFile"],
-    filters: [{ name: "Stata license files", extensions: ["lic", "txt"] }, { name: "All files", extensions: ["*"] }]
+    filters: process.platform === "win32"
+      ? [{ name: "Stata executable", extensions: ["exe"] }, { name: "All files", extensions: ["*"] }]
+      : [{ name: "All files", extensions: ["*"] }]
   });
   return result.canceled ? "" : result.filePaths[0];
 });
-ipcMain.handle("runtime:set-stata-paths", (_event, paths) => installer.setStataPaths(paths));
+ipcMain.handle("runtime:set-stata-executable", (_event, executablePath) => installer.setStataExecutable(executablePath));
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

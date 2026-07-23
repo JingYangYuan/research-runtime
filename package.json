@@ -1,8 +1,8 @@
 {
   "name": "runtime-provisioner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "科研运行时：面向 macOS 与 Windows 的 Python/Jupyter、R 和授权 Stata CLI 安装工具。",
+  "description": "科研运行时：面向 macOS 与 Windows 的 Python/Jupyter、R 和 Stata CLI 安装工具。",
   "type": "module",
   "main": "app/main.mjs",
   "scripts": {

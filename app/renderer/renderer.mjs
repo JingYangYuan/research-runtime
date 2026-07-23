@@ -8,8 +8,7 @@ const elements = {
   log: document.querySelector("#log"),
   logPanel: document.querySelector("#log-panel"),
   logToggleHint: document.querySelector("#log-toggle-hint"),
-  install: document.querySelector("#stata-install"),
-  license: document.querySelector("#stata-license"),
+  stataExecutable: document.querySelector("#stata-executable"),
   commandIntegration: document.querySelector("#command-integration"),
   commandIntegrationStatus: document.querySelector("#command-integration-status"),
   commandIntegrationPaths: document.querySelector("#command-integration-paths"),
@@ -130,7 +129,7 @@ function runtimeNote(id, runtime) {
   if (runtime.source === "local") return "已检测到本机版本。可另装内置稳定版到应用隔离目录，本机环境保持不变。";
   if (runtime.source === "system") return "已检测到系统级版本。内置稳定版不会替换它。";
   if (runtime.source === "legacy") return "请先完成上方迁移，再分别安装和管理。";
-  return id === "stata" ? "配置授权位置后，即可安装通过 Stata 批处理执行的独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
+  return id === "stata" ? "选择已安装 Stata 的可执行文件后，即可安装通过 Stata 批处理执行的独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
 }
 
 function actionLabel(id, runtime) {
@@ -211,8 +210,7 @@ async function refresh() {
   currentStatus = status;
   for (const [id, runtime] of Object.entries(status.runtimes)) renderRuntime(id, runtime);
   renderInventory(status);
-  elements.install.value = status.stataInstallPath;
-  elements.license.value = status.stataLicensePath;
+  elements.stataExecutable.value = status.stataExecutablePath;
   elements.legacy.hidden = !status.legacy.present;
   renderCommandIntegration(status.commandIntegration);
   for (const runtime of ["python", "jupyter", "r", "stata"]) setProgress(runtime, installHint(runtime));
@@ -359,17 +357,13 @@ if (!api) {
     const isHidden = elements.stataSettings.hidden;
     elements.stataSettings.hidden = !isHidden;
     elements.toggleStataSettings.setAttribute("aria-expanded", String(isHidden));
-    elements.toggleStataSettings.textContent = isHidden ? "收起授权" : "配置授权";
+    elements.toggleStataSettings.textContent = isHidden ? "收起 Stata 设置" : "选择 Stata";
   });
-  document.querySelector("#pick-stata-install").addEventListener("click", (event) => action(event.currentTarget, async () => {
-    const selected = await api.pickStataInstall();
-    if (selected) elements.install.value = selected;
+  document.querySelector("#pick-stata-executable").addEventListener("click", (event) => action(event.currentTarget, async () => {
+    const selected = await api.pickStataExecutable();
+    if (selected) elements.stataExecutable.value = selected;
   }, "正在打开…", { refreshAfter: false }));
-  document.querySelector("#pick-stata-license").addEventListener("click", (event) => action(event.currentTarget, async () => {
-    const selected = await api.pickStataLicense();
-    if (selected) elements.license.value = selected;
-  }, "正在打开…", { refreshAfter: false }));
-  document.querySelector("#save-stata").addEventListener("click", (event) => action(event.currentTarget, () => api.setStataPaths({ installPath: elements.install.value, licensePath: elements.license.value }), "正在验证…"));
+  document.querySelector("#save-stata-executable").addEventListener("click", (event) => action(event.currentTarget, () => api.setStataExecutable(elements.stataExecutable.value), "正在保存…"));
   document.querySelector("#open-folder").addEventListener("click", (event) => action(event.currentTarget, () => api.openFolder(), "正在打开…", { refreshAfter: false }));
   elements.syncCommandPaths.addEventListener("click", (event) => action(event.currentTarget, () => api.syncCommandPaths(), "正在同步…"));
   elements.copyAgentPrompt.addEventListener("click", async (event) => {

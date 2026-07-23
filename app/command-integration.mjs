@@ -150,7 +150,7 @@ export function removeManagedPathEntries(existingPath, pathsToRemove) {
   return pathEntries(existingPath).filter((entry) => !removed.has(normalizeWindowsPath(entry))).join(";");
 }
 
-export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, contextFile, platform = "win32" }) {
+export function createAgentRuntimeContext({ paths, runtimes, stataExecutablePath, contextFile, platform = "win32" }) {
   const targetPath = platform === "win32" ? path.win32 : path.posix;
   const suffix = platform === "win32" ? ".exe" : "";
   const commandLines = paths.length
@@ -163,18 +163,18 @@ export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, c
       return `- **${entry.label}** — ${executables.map((file) => `\`${file}\``).join(", ")}`;
     }).join("\n")
     : "- 当前没有可供命令行使用的受管运行时。不要猜测或复用已移除环境的路径。";
-  const stata = runtimes.stata?.source === "managed" && stataInstallPath
-    ? `\n- ` + "`STATA_PATH`" + `: \`${stataInstallPath}\``
+  const stata = runtimes.stata?.source === "managed" && stataExecutablePath
+    ? `\n- ` + "`STATA_PATH`（所选 Stata 可执行文件）" + `: \`${stataExecutablePath}\``
     : "";
   const stataEntry = paths.find((entry) => entry.label === "Stata CLI");
   const stataCliPath = stataEntry ? targetPath.join(stataEntry.path, `stata-cli${suffix}`) : "";
   const bashStataCliPath = stataCliPath.replaceAll("\\", "/");
-  const bashStataPath = String(stataInstallPath || "").replaceAll("\\", "/");
-  const stataCli = runtimes.stata?.source === "managed" && stataInstallPath
+  const bashStataPath = String(stataExecutablePath || "").replaceAll("\\", "/");
+  const stataCli = runtimes.stata?.source === "managed" && stataExecutablePath
     ? `
 ## Stata CLI 执行协议
 
-- 此内置补丁版直接调用 Stata 的控制台 batch 二进制，不依赖 PyStata。\`stata-cli\` 会根据当前操作系统和所选安装目录自动选择可用的 MP、SE、BE 或标准 Stata；不要在 Agent 命令中硬编码 \`stata-mp\`、\`-b do\` 或 Windows 参数。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
+- 此内置补丁版直接调用所选 Stata 可执行文件的 batch 模式，不依赖 PyStata。\`--stata-path\` 必须始终传入所选的可执行文件路径；不要将它替换为安装目录，也不要在 Agent 命令中硬编码 \`stata-mp\`、\`-b do\` 或 Windows 参数。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
 - 首次或会话不存在时，先运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon start)\`。注意：\`--stata-path\` 不能放在 \`daemon start\` 之后。
 - 执行 Stata 代码：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json run "<Stata 代码>")\`。
 - 内联代码一行一条 Stata 命令，使用换行分隔；复杂分析优先写入绝对路径的 \`.do\` 文件后执行，不要用 shell 风格分号串联 Stata 命令。
@@ -205,7 +205,7 @@ ${stataCli}
 ## 安全约定
 
 - 不安装、修改、移动或删除 科研运行时 的 \`managed-runtime\` 目录。
-- 不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径。
+- 不请求、读取、复制或披露任何 Stata 许可证信息。
 - Stata CLI 仅使用已配置的 \`STATA_PATH\`；不执行 Stata 激活或许可证变更。
 `;
 }

@@ -100,21 +100,18 @@
               <p id="stata-note" class="runtime-note">安装适配版 stata-cli，通过 Stata 批处理执行；不会复制、激活或移除 Stata。</p>
             </div>
             <div class="runtime-control stata-control">
-              <p id="stata-progress" class="progress-copy">先配置授权位置，再安装独立 CLI 环境。</p>
+              <p id="stata-progress" class="progress-copy">先选择已安装 Stata 的可执行文件，再安装独立 CLI 环境。</p>
               <div class="runtime-actions">
-                <button class="button quiet" id="toggle-stata-settings" aria-expanded="false" aria-controls="stata-settings">配置授权</button>
+                <button class="button quiet" id="toggle-stata-settings" aria-expanded="false" aria-controls="stata-settings">选择 Stata</button>
                 <button class="button primary" id="install-stata-cli">安装 Stata CLI</button>
                 <button class="button danger" id="remove-stata" hidden>移除</button>
               </div>
             </div>
             <div class="stata-settings" id="stata-settings" hidden>
-              <label>Stata 安装目录
-                <span class="path-input"><input id="stata-install" readonly placeholder="请选择已有 Stata 安装目录" /><button class="button quiet" id="pick-stata-install">浏览</button></span>
+              <label>Stata 可执行文件
+                <span class="path-input"><input id="stata-executable" readonly placeholder="请选择已安装 Stata 的可执行文件（如 Stata18.exe）" /><button class="button quiet" id="pick-stata-executable">浏览</button></span>
               </label>
-              <label>已激活许可证文件
-                <span class="path-input"><input id="stata-license" readonly placeholder="请选择 stata.lic 或许可证文件" /><button class="button quiet" id="pick-stata-license">浏览</button></span>
-              </label>
-              <button class="button primary" id="save-stata">保存并验证</button>
+              <button class="button primary" id="save-stata-executable">保存选择</button>
             </div>
           </article>
         </div>
@@ -151,7 +148,7 @@
         <p class="section-label">REMOVE MANAGED ENVIRONMENT</p>
         <h2 id="remove-dialog-title">移除受管环境</h2>
         <p id="remove-dialog-copy">将删除应用管理的文件。</p>
-        <p class="dialog-preserve">将保留下载缓存、安装日志、Stata 安装目录和许可证路径。</p>
+        <p class="dialog-preserve">将保留下载缓存、安装日志和所选 Stata 可执行文件路径。</p>
         <div class="dialog-actions">
           <button class="button quiet" value="cancel">取消</button>
           <button class="button danger" id="confirm-remove" value="default">确认移除</button>

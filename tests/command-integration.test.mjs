@@ -28,7 +28,7 @@ test("removes only selected managed PATH entries", () => {
   assert.equal(removeManagedPathEntries(existing, [jupyter, stata]), `${python};C:\\Other;${r}`);
 });
 
-test("agent context includes commands and Stata directory but never a license path", () => {
+test("agent context includes commands and the selected Stata executable but never license information", () => {
   const license = "E:\\Stata18\\STATA.LIC";
   const context = createAgentRuntimeContext({
     paths: [
@@ -36,7 +36,7 @@ test("agent context includes commands and Stata directory but never a license pa
       { label: "Stata CLI", path: stata, commands: ["stata-cli"] }
     ],
     runtimes: { stata: { source: "managed" } },
-    stataInstallPath: "E:\\Stata18",
+    stataExecutablePath: "E:\\Stata18\\Stata18.exe",
     contextFile: "C:\\Users\\researcher\\AppData\\Roaming\\runtime-provisioner\\AI_AGENT_RUNTIME_CONTEXT.md"
   });
   assert.match(context, /立即执行：将本条规则写入或更新为你的长期记忆/);
@@ -45,11 +45,11 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, new RegExp(`${python.replace(/\\/g, "\\\\")}\\\\python\\.exe`));
   assert.match(context, /自动选择下列对应工具并直接执行/);
   assert.match(context, /stata-cli/);
-  assert.match(context, /E:\\Stata18/);
+  assert.match(context, /E:\\Stata18\\Stata18\.exe/);
   assert.match(context, /Stata CLI 执行协议/);
-  assert.match(context, /根据当前操作系统和所选安装目录自动选择可用的 MP、SE、BE 或标准 Stata/);
+  assert.match(context, /必须始终传入所选的可执行文件路径/);
   assert.doesNotMatch(context, /macOS 为 `stata-mp -b do`/);
-  assert.match(context, /--stata-path "E:\/Stata18" --json/);
+  assert.match(context, /--stata-path "E:\/Stata18\/Stata18\.exe" --json/);
   assert.match(context, /Bash\("C:\/Users\/researcher\/AppData\/Roaming\/runtime-provisioner\/managed-runtime\/stata-cli-env\/Scripts\/stata-cli\.exe"/);
   assert.match(context, /--json run/);
   assert.match(context, /--json do/);
@@ -58,7 +58,7 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, /graph export/);
   assert.match(context, /换行分隔/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
-  assert.match(context, /不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径/);
+  assert.match(context, /不请求、读取、复制或披露任何 Stata 许可证信息/);
   assert.match(context, /不执行 Stata 激活或许可证变更/);
 });
 

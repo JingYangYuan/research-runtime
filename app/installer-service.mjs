@@ -240,15 +240,26 @@ export class InstallerService {
 
   async config() {
     try {
-      return JSON.parse(await fs.readFile(this.paths.configFile, "utf8"));
+      const stored = JSON.parse(await fs.readFile(this.paths.configFile, "utf8"));
+      // Versions before 1.0.1 stored a directory and a license path. A directory
+      // is not a valid CLI target, so deliberately do not migrate either value.
+      // Users choose the executable again once, rather than risking an incorrect
+      // or externally moved Stata installation.
+      const { stataInstallPath: _installPath, stataLicensePath: _licensePath, ...config } = stored;
+      return {
+        ...config,
+        schemaVersion: 4,
+        stataExecutablePath: typeof config.stataExecutablePath === "string" ? config.stataExecutablePath : "",
+        installations: config.installations || {}
+      };
     } catch {
-      return { schemaVersion: 3, stataInstallPath: "", stataLicensePath: "", installations: {} };
+      return { schemaVersion: 4, stataExecutablePath: "", installations: {} };
     }
   }
 
   async saveConfig(patch) {
     await fs.mkdir(this.appData, { recursive: true });
-    const next = { ...(await this.config()), ...patch, schemaVersion: 3 };
+    const next = { ...(await this.config()), ...patch, schemaVersion: 4 };
     const temporary = `${this.paths.configFile}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(next, null, 2), "utf8");
     await fs.rename(temporary, this.paths.configFile);
@@ -308,13 +319,13 @@ export class InstallerService {
         isSynced: false,
         needsSync: Boolean(paths.length),
         contextFile: this.paths.agentContextFile,
-        stataPath: status.runtimes.stata?.source === "managed" ? config.stataInstallPath || "" : "",
+        stataPath: status.runtimes.stata?.source === "managed" ? config.stataExecutablePath || "" : "",
         userPath: "",
         userStataPath: "",
         error: error instanceof Error ? error.message : String(error)
       };
     }
-    const stataPath = status.runtimes.stata?.source === "managed" ? config.stataInstallPath || "" : "";
+    const stataPath = status.runtimes.stata?.source === "managed" ? config.stataExecutablePath || "" : "";
     const mac = this.platform === "darwin";
     const pathsSynced = mac
       ? paths.every((entry) => environment.path.includes(entry.path)) && (typeof this.environmentStore.isConfigured === "function" ? await this.environmentStore.isConfigured() : false)
@@ -337,7 +348,7 @@ export class InstallerService {
     return createAgentRuntimeContext({
       paths: status.commandIntegration?.paths || [],
       runtimes: status.runtimes,
-      stataInstallPath: status.commandIntegration?.stataPath || "",
+      stataExecutablePath: status.commandIntegration?.stataPath || "",
       contextFile: this.paths.agentContextFile,
       platform: this.platform
     });
@@ -574,9 +585,8 @@ export class InstallerService {
         r: { name: "R", version: manifest.r.version },
         stata: { name: "适配版 stata-cli", version: "" }
       } : null,
-      stataInstallPath: config.stataInstallPath || "",
-      stataLicensePath: config.stataLicensePath || "",
-      stataReady: Boolean(config.stataInstallPath && config.stataLicensePath)
+      stataExecutablePath: config.stataExecutablePath || "",
+      stataReady: Boolean(config.stataExecutablePath)
     };
     status.commandIntegration = await this.commandIntegrationStatus(status, config);
     await this.writeAgentContext(status);
@@ -1064,12 +1074,13 @@ $registrations | ConvertTo-Json -Compress
     });
   }
 
-  async setStataPaths({ installPath, licensePath }) {
-    if (!isAbsolutePath(installPath, this.platform)) throw new Error("Select an absolute Stata installation directory.");
-    if (!isAbsolutePath(licensePath, this.platform)) throw new Error("Select the absolute path of the activated Stata license file.");
-    await requireFile(licensePath, "selected Stata license file");
-    if (!(await exists(installPath))) throw new Error("The selected Stata installation directory does not exist.");
-    await this.saveConfig({ stataInstallPath: installPath, stataLicensePath: licensePath });
+  async setStataExecutable(executablePath) {
+    if (!isAbsolutePath(executablePath, this.platform)) throw new Error("Select an absolute path to the Stata executable.");
+    if (this.platform === "win32" && path.win32.extname(executablePath).toLowerCase() !== ".exe") {
+      throw new Error("Select the Stata .exe file, such as Stata18.exe.");
+    }
+    await requireFile(executablePath, "selected Stata executable");
+    await this.saveConfig({ stataExecutablePath: executablePath });
     return this.status();
   }
 
@@ -1077,7 +1088,7 @@ $registrations | ConvertTo-Json -Compress
     return this.exclusive("Installing managed stata-cli", "stata", async () => {
       const current = await this.status();
       if (current.legacy.present) throw new Error("Migrate the legacy shared environment before installing an independent stata-cli environment.");
-      if (!current.stataReady) throw new Error("Select the licensed Stata installation and license file before installing stata-cli.");
+      if (!current.stataReady) throw new Error("Select the installed Stata executable before installing stata-cli.");
       const manifest = await this.manifest();
       const python = this.platform === "darwin" ? await this.ensureMacStataPython(manifest) : await this.pythonBootstrap(current);
       if (this.platform === "darwin") await this.removeLegacyStataPythonHome();
@@ -1116,12 +1127,12 @@ $registrations | ConvertTo-Json -Compress
 
   async validateStata() {
     const config = await this.config();
-    if (!config.stataInstallPath || !config.stataLicensePath) throw new Error("Select the licensed Stata installation and license file first.");
+    if (!config.stataExecutablePath) throw new Error("Select the installed Stata executable first.");
     await requireFile(this.paths.stataCliBinary, "stata-cli executable");
-    await requireFile(config.stataLicensePath, "selected Stata license file");
-    this.progress("stata", "validating", "Checking the selected Stata installation through batch-mode stata-cli.");
-    await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "--no-daemon", "run", "display 1"], {
-      env: { STATA_PATH: config.stataInstallPath },
+    await requireFile(config.stataExecutablePath, "selected Stata executable");
+    this.progress("stata", "validating", "Checking the selected Stata executable through batch-mode stata-cli.");
+    await run(this.paths.stataCliBinary, ["--stata-path", config.stataExecutablePath, "--no-daemon", "run", "display 1"], {
+      env: { STATA_PATH: config.stataExecutablePath },
       onLog: (message) => this.log(message)
     });
     return this.status();
