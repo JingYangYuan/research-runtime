@@ -806,12 +806,8 @@ $registrations | ConvertTo-Json -Compress
     }
 
     const registrations = await this.windowsPythonRegistrations(candidate.version);
-    const foreignRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) !== normalizeWindowsPath(this.paths.pythonHome));
-    if (foreignRegistration) {
-      throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${foreignRegistration.path}, ${foreignRegistration.scope}). 科研运行时 will not modify that Python installation. Check ${this.paths.pythonInstallerLog}, repair or remove the stale registration, then try again.`);
-    }
-
-    if (registrations.length) {
+    const managedRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) === normalizeWindowsPath(this.paths.pythonHome));
+    if (managedRegistration) {
       this.log("Detected a stale registration for the missing managed Python. Repairing the registered managed instance instead of uninstalling it.");
       this.progress("python", "repairing", "Repairing the missing managed Python files.");
       try {
@@ -824,6 +820,10 @@ $registrations | ConvertTo-Json -Compress
         throw this.pythonInstallationFailure(error);
       }
     } else {
+      const foreignRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) !== normalizeWindowsPath(this.paths.pythonHome));
+      if (foreignRegistration) {
+        throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${foreignRegistration.path}, ${foreignRegistration.scope}). 科研运行时 will not modify that Python installation. Check ${this.paths.pythonInstallerLog}, repair or remove the stale registration, then try again.`);
+      }
       if (await exists(this.paths.pythonHome)) {
         this.log("Removing the incomplete managed Python directory before retrying the installer.");
         this.assertManagedPath(this.paths.pythonHome);
