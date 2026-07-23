@@ -129,7 +129,7 @@ function runtimeNote(id, runtime) {
   if (runtime.source === "local") return "已检测到本机版本。可另装内置稳定版到应用隔离目录，本机环境保持不变。";
   if (runtime.source === "system") return "已检测到系统级版本。内置稳定版不会替换它。";
   if (runtime.source === "legacy") return "请先完成上方迁移，再分别安装和管理。";
-  return id === "stata" ? "配置授权位置后，即可安装独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
+  return id === "stata" ? "配置授权位置后，即可安装通过 Stata 批处理执行的独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
 }
 
 function actionLabel(id, runtime) {

@@ -7,7 +7,7 @@
   "main": "app/main.mjs",
   "scripts": {
     "dev": "electron .",
-    "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs",
+    "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs tests/stata-cli-batch.test.mjs",
     "prepare:payload": "node scripts/prepare-payload.mjs",
     "verify:payload": "node scripts/verify-payload.mjs",
     "package:mac": "pnpm verify:payload && electron-builder --mac dmg",

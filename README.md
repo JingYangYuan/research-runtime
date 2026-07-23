@@ -9,7 +9,7 @@
 - 安装并管理 Python 3.11、JupyterLab/Notebook、R 和 `stata-cli`。
 - Python、Jupyter、R 与 `stata-cli` 都安装在应用数据目录内的隔离环境。Python 与 R 的内容从 Python.org、CRAN 提供的官方 macOS 签名安装包中提取。
 - 不会修改或删除已有的本机或系统运行时；应用内的所有受管运行时都可从应用内移除，无需管理员授权。
-- Stata CLI 使用用户在应用中选择的已授权 Stata 17+ 安装目录，并与主 Python 共用固定的 3.11.15 运行时；不附带、不读取、不修改许可证。
+- Stata CLI 使用内置补丁版 `stata-cli` 和用户选择的已授权 Stata 安装目录。命令通过 Stata batch mode 执行，不依赖外部 Python 加载 PyStata；不附带、不读取、不修改许可证。
 - 可将已安装的命令同步到**当前用户**的 zsh/bash 启动文件，并设置 `STATA_PATH`。重新打开终端后生效。
 - 自动生成 AI Agent 记忆导入提示词，用户可自行复制到任意 Agent；应用不会写入 Agent 的配置或记忆目录。
 
@@ -48,7 +48,7 @@ pnpm package:mac:arm64
 - Installs and manages Python 3.11, JupyterLab/Notebook, R, and `stata-cli`.
 - Python, Jupyter, R, and `stata-cli` all live in isolated application-data directories. Python and R are extracted from the official signed macOS packages published by Python.org and CRAN.
 - Existing local or system runtimes are never changed or removed. Every application-managed runtime can be removed in-app without administrator authorization.
-- Stata CLI uses the user-selected, licensed Stata 17+ installation and the shared pinned Python 3.11.15 runtime. The application never ships, reads, or changes a Stata license.
+- Stata CLI uses a bundled patched `stata-cli` and the user-selected, licensed Stata installation. Commands run through Stata batch mode rather than PyStata in external Python. The application never ships, reads, or changes a Stata license.
 - Adds installed commands to the **current user's** zsh/bash startup files and sets `STATA_PATH`; open a new terminal for changes to take effect.
 - Generates an AI Agent memory-import prompt that the user can copy into any agent. The application never writes to an agent's configuration or memory directory.
 

@@ -998,29 +998,8 @@ if ($null -ne $key) {
     if (!isAbsolutePath(licensePath, this.platform)) throw new Error("Select the absolute path of the activated Stata license file.");
     await requireFile(licensePath, "selected Stata license file");
     if (!(await exists(installPath))) throw new Error("The selected Stata installation directory does not exist.");
-    await requireFile(this.stataPythonApiPath(installPath), "Stata Python API module (sfi.py)");
     await this.saveConfig({ stataInstallPath: installPath, stataLicensePath: licensePath });
     return this.status();
-  }
-
-  stataPythonApiPath(stataInstallPath) {
-    return this.platform === "win32"
-      ? path.win32.join(stataInstallPath, "ado", "base", "py", "sfi.py")
-      : path.posix.join(stataInstallPath, "ado", "base", "py", "sfi.py");
-  }
-
-  async configureStataPythonApi(stataInstallPath) {
-    const module = this.stataPythonApiPath(stataInstallPath);
-    await requireFile(module, "Stata Python API module (sfi.py)");
-    const moduleDirectory = this.platform === "win32" ? path.win32.dirname(module) : path.posix.dirname(module);
-    const script = [
-      "import pathlib, site, sys",
-      "target = pathlib.Path(site.getsitepackages()[0]) / 'runtime_provisioner_stata.pth'",
-      "target.write_text(sys.argv[1] + '\\n', encoding='utf-8')",
-      "print(target)"
-    ].join("; ");
-    this.progress("stata", "configuration", "Linking the licensed Stata Python API to the isolated stata-cli environment.");
-    await run(this.stataPythonBinary(), ["-c", script, moduleDirectory], { onLog: (message) => this.log(message) });
   }
 
   async installStataCli() {
@@ -1052,7 +1031,6 @@ if ($null -ne $key) {
       }
       this.progress("stata", "packages", "Installing bundled stata-cli.");
       await run(this.stataPythonBinary(), ["-m", "pip", "install", "--no-index", "--find-links", wheelhouse, "--upgrade", manifest.packages.stataCli], { onLog: (message) => this.log(message) });
-      await this.configureStataPythonApi(current.stataInstallPath);
       await this.recordInstallation("stata", {
         channel: "bundled",
         version: manifest.packages.stataCli.replace(/^stata-cli==/, ""),
@@ -1070,12 +1048,9 @@ if ($null -ne $key) {
     if (!config.stataInstallPath || !config.stataLicensePath) throw new Error("Select the licensed Stata installation and license file first.");
     await requireFile(this.paths.stataCliBinary, "stata-cli executable");
     await requireFile(config.stataLicensePath, "selected Stata license file");
-    const stataPythonApi = this.stataPythonApiPath(config.stataInstallPath);
-    await requireFile(stataPythonApi, "Stata Python API module (sfi.py)");
-    const stataPythonDirectory = this.platform === "win32" ? path.win32.dirname(stataPythonApi) : path.posix.dirname(stataPythonApi);
-    this.progress("stata", "validating", "Checking the selected Stata installation.");
-    await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "detect"], {
-      env: { STATA_PATH: config.stataInstallPath, PYTHONPATH: `${stataPythonDirectory}${this.platform === "win32" ? ";" : ":"}${process.env.PYTHONPATH || ""}` },
+    this.progress("stata", "validating", "Checking the selected Stata installation through batch-mode stata-cli.");
+    await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "--no-daemon", "run", "display 1"], {
+      env: { STATA_PATH: config.stataInstallPath },
       onLog: (message) => this.log(message)
     });
     return this.status();

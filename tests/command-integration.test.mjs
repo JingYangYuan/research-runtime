@@ -52,7 +52,9 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, /--json run/);
   assert.match(context, /--json do/);
   assert.match(context, /--json data/);
-  assert.match(context, /--graphs-dir/);
+  assert.match(context, /daemon start/);
+  assert.match(context, /graph export/);
+  assert.match(context, /换行分隔/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
 });
 

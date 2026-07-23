@@ -21,7 +21,7 @@ const manifest = {
     "darwin-x64": "wheels/darwin-x64",
     "darwin-arm64": "wheels/darwin-arm64"
   },
-  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2" }
+  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post2" }
 };
 
 let existingPaths;
@@ -355,21 +355,21 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   existingPaths.add(payload("wheels", "win32-x64"));
   existingPaths.add("C:\\Stata18");
   existingPaths.add("C:\\Stata18\\stata.lic");
-  existingPaths.add("C:\\Stata18\\ado\\base\\py\\sfi.py");
   configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
-    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2")) existingPaths.add(stataBinary());
+    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post2")) existingPaths.add(stataBinary());
     return fakeChild();
   };
   const { service } = makeService();
   await service.installStataCli();
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.includes(managed("stata-cli-env"))));
   assert.equal(spawnCalls.some((call) => call.args.includes(managed("jupyter-env"))), false);
-  assert.ok(spawnCalls.some((call) => call.command === stataPython() && call.args.some((arg) => arg.includes("runtime_provisioner_stata.pth"))));
-  assert.equal(spawnCalls.some((call) => call.args.includes("import sfi; print(sfi.__file__)")), false);
-  const validation = spawnCalls.find((call) => call.command === stataBinary() && call.args.includes("detect"));
-  assert.match(validation.options.env.PYTHONPATH, /^C:\\Stata18\\ado\\base\\py;/);
+  assert.equal(spawnCalls.some((call) => call.args.some((arg) => arg.includes("runtime_provisioner_stata.pth"))), false);
+  assert.equal(spawnCalls.some((call) => call.args.some((arg) => arg.includes("import sfi"))), false);
+  const validation = spawnCalls.find((call) => call.command === stataBinary() && call.args.includes("run"));
+  assert.ok(validation.args.includes("--no-daemon"));
+  assert.equal(validation.options.env.PYTHONPATH, undefined);
   assert.match(configStore, /"stata"/);
 });
 
@@ -386,7 +386,6 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
     existingPaths.add(macPayload("wheels", "darwin-arm64"));
     existingPaths.add("/Applications/Stata");
     existingPaths.add("/Applications/Stata/stata.lic");
-    existingPaths.add("/Applications/Stata/ado/base/py/sfi.py");
     existingPaths.add("/fake/appData/managed-runtime/stata-python");
     existingPaths.add("/fake/appData/managed-runtime/stata-python/bin/python3");
     configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "/Applications/Stata", stataLicensePath: "/Applications/Stata/stata.lic", installations: {} });
@@ -395,7 +394,7 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
       if (record.command === "/fake/appData/managed-runtime/python/bin/python3" && record.args[1] === "venv") {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
       }
-      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2")) {
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post2")) {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
       }
       return fakeChild();

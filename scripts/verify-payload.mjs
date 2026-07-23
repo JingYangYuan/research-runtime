@@ -26,5 +26,11 @@ if (wheelFiles.filter((file) => file.endsWith(".whl")).length === 0) throw new E
 for (const requirement of manifest.packages.jupyter) {
   if (!String(requirement).includes("==")) throw new Error(`Bundled Jupyter requirement must be pinned: ${requirement}`);
 }
+if (!/^stata-cli==\d+(?:\.\d+)+(?:\.post\d+)?$/.test(manifest.packages.stataCli || "")) {
+  throw new Error("Bundled patched stata-cli requirement must be pinned.");
+}
+if (!wheelFiles.some((file) => file.startsWith("stata_cli-") && file.endsWith(".whl"))) {
+  throw new Error("The offline wheelhouse is missing the patched stata-cli wheel.");
+}
 await verifyIntegrity(payloadRoot, manifest, process.platform, process.arch);
 process.stdout.write(`Offline payload verified for ${key}.\n`);
