@@ -10,8 +10,8 @@ A local runtime installer and manager for Windows x64 and macOS Apple Silicon.
 
 | 平台 | 安装包 | 内置 Python |
 | --- | --- | --- |
-| Windows x64 | `科研运行时 Setup 1.0.1.exe` | CPython 3.12.10 |
-| macOS Apple Silicon | `research-runtime-1.0.0-macos-arm64.dmg` | CPython 3.11.15 |
+| Windows x64 | `research-runtime-1.0.1-windows-x64-setup.exe` | CPython 3.12.10 |
+| macOS Apple Silicon | `research-runtime-1.0.1-macos-arm64.dmg` | CPython 3.11.9 |
 
 两个平台的 Python 版本不同；请下载与系统匹配的安装包。
 
@@ -41,8 +41,8 @@ pnpm package:mac:arm64  # macOS Apple Silicon
 
 | Platform | Installer | Bundled Python |
 | --- | --- | --- |
-| Windows x64 | `科研运行时 Setup 1.0.1.exe` | CPython 3.12.10 |
-| macOS Apple Silicon | `research-runtime-1.0.0-macos-arm64.dmg` | CPython 3.11.15 |
+| Windows x64 | `research-runtime-1.0.1-windows-x64-setup.exe` | CPython 3.12.10 |
+| macOS Apple Silicon | `research-runtime-1.0.1-macos-arm64.dmg` | CPython 3.11.9 |
 
 The bundled Python version differs by platform. Download the installer that matches your system.
 

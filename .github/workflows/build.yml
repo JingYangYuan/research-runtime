@@ -13,13 +13,10 @@ jobs:
         include:
           - os: windows-latest
             command: pnpm package:win
-            artifact: Runtime-Provisioner-Windows-x64
-          - os: macos-13
-            command: pnpm package:mac:x64
-            artifact: Runtime-Provisioner-macOS-x64
+            artifact: research-runtime-windows-x64
           - os: macos-14
             command: pnpm package:mac:arm64
-            artifact: Runtime-Provisioner-macOS-arm64
+            artifact: research-runtime-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,3 +38,8 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: release/*
+      - name: Upload installer to the tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" release/* --clobber
