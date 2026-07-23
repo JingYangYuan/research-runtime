@@ -58,6 +58,8 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, /graph export/);
   assert.match(context, /换行分隔/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
+  assert.doesNotMatch(context, /不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径/);
+  assert.doesNotMatch(context, /不执行 Stata 激活或许可证变更/);
 });
 
 test("macOS shell integration preserves existing startup files and expands PATH", async () => {

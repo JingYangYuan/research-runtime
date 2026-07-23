@@ -205,7 +205,5 @@ ${stataCli}
 ## 安全约定
 
 - 不安装、修改、移动或删除 科研运行时 的 \`managed-runtime\` 目录。
-- 不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径。
-- Stata CLI 仅使用已配置的 \`STATA_PATH\`；不执行 Stata 激活或许可证变更。
 `;
 }
