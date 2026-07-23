@@ -259,7 +259,7 @@ test("reinstalls the bundled Python base when repair is explicitly requested", a
   assert.ok(spawnCalls.some((call) => call.command.endsWith("py-setup.exe")));
 });
 
-test("repairs a managed Python registration after installer error 1603 without uninstalling it", async () => {
+test("repairs a managed Python registration after installer error 1603 even when an external Python has the same version", async () => {
   installMocks();
   existingPaths.add(payload("python", "py-setup.exe"));
   spawnImpl = (record) => {
@@ -271,7 +271,10 @@ test("repairs a managed Python registration after installer error 1603 without u
       return fakeChild({ code: 1603 });
     }
     if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
-      return fakeChild({ stdout: JSON.stringify([{ scope: "HKCU", path: managed("python") }]) });
+      return fakeChild({ stdout: JSON.stringify([
+        { scope: "HKCU", path: managed("python") },
+        { scope: "HKLM", path: "E:\\ProgramFiles\\Anaconda" }
+      ]) });
     }
     return fakeChild();
   };
@@ -282,6 +285,30 @@ test("repairs a managed Python registration after installer error 1603 without u
   assert.equal(installerCalls.filter((call) => call.args.includes("/repair")).length, 1);
   assert.equal(installerCalls.filter((call) => call.args.includes("/uninstall")).length, 0);
   assert.ok(logs.some((line) => line.includes("stale registration")));
+  assert.equal(existingPaths.has(managedPython()), true);
+});
+
+test("repairs a missing managed Python when the installed bundle returns success and an external registration exists", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) {
+      if (record.args.includes("/repair")) existingPaths.add(managedPython());
+      return fakeChild();
+    }
+    if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
+      return fakeChild({ stdout: JSON.stringify([
+        { scope: "HKCU", path: managed("python") },
+        { scope: "HKLM", path: "E:\\ProgramFiles\\Anaconda" }
+      ]) });
+    }
+    return fakeChild();
+  };
+  const { service } = makeService();
+  await service.installPython();
+  const installerCalls = spawnCalls.filter((call) => call.command.endsWith("py-setup.exe"));
+  assert.equal(installerCalls.length, 2);
+  assert.ok(installerCalls.at(-1).args.includes("/repair"));
   assert.equal(existingPaths.has(managedPython()), true);
 });
 
