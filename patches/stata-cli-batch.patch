@@ -10,7 +10,7 @@ index 6feadfc..d3c8f6e 100644
  name = "stata-cli"
 -version = "0.5.2"
 -description = "Command-line interface for running Stata commands via PyStata"
-+version = "0.5.2.post4"
++version = "0.5.2.post5"
 +description = "Command-line interface for running Stata commands via Stata batch mode"
  readme = "README.md"
  requires-python = ">=3.9"
@@ -35,7 +35,7 @@ index 0000000..044c4c8
 +
 +setup(
 +    name="stata-cli",
-+    version="0.5.2.post4",
++    version="0.5.2.post5",
 +    description="Command-line interface for running Stata commands via Stata batch mode",
 +    package_dir={"": "src"},
 +    packages=find_packages("src"),
@@ -52,7 +52,7 @@ index 7225152..c77b471 100644
 +++ b/src/stata_cli/__init__.py
 @@ -1 +1 @@
 -__version__ = "0.5.2"
-+__version__ = "0.5.2.post4"
++__version__ = "0.5.2.post5"
 
 diff --git a/src/stata_cli/daemon.py b/src/stata_cli/daemon.py
 index ae755b7..e21e945 100644
@@ -874,7 +874,7 @@ index d80ab36..44dd308 100644
  
  
  PLATFORM = platform.system()
-@@ -112,6 +113,47 @@ def get_pystata_path(stata_path: str) -> str | None:
+@@ -112,6 +113,55 @@ def get_pystata_path(stata_path: str) -> str | None:
      return None
  
  
@@ -890,6 +890,14 @@ index d80ab36..44dd308 100644
 +        return str(root)
 +    if not root.is_dir():
 +        return None
++    if IS_MACOS and root.suffix.lower() == ".app":
++        app_name = root.stem.lower()
++        app_edition = "mp" if "mp" in app_name else "se" if "se" in app_name else "be" if "be" in app_name else ""
++        console = f"stata-{app_edition}" if app_edition else "stata"
++        for name in (console, root.stem):
++            candidate = root / "Contents" / "MacOS" / name
++            if candidate.is_file():
++                return str(candidate)
 +    preferred = edition.lower()
 +    editions = [preferred, *[item for item in ("mp", "se", "be", "") if item != preferred]]
 +    names: list[str] = []
@@ -922,4 +930,3 @@ index d80ab36..44dd308 100644
  def normalize_path(path: str) -> str:
      """Normalize a file path for the current platform."""
      if not path:
-

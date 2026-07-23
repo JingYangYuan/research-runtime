@@ -234,6 +234,13 @@ export class InstallerService {
     return targetPath.join(...segments);
   }
 
+  normalizeStataExecutablePath(executablePath) {
+    if (this.platform !== "darwin" || path.posix.extname(executablePath).toLowerCase() !== ".app") return executablePath;
+    const appName = path.posix.basename(executablePath, ".app").toLowerCase();
+    const edition = appName.includes("mp") ? "mp" : appName.includes("se") ? "se" : appName.includes("be") ? "be" : "";
+    return path.posix.join(executablePath, "Contents", "MacOS", edition ? `stata-${edition}` : "stata");
+  }
+
   async manifest() {
     return JSON.parse(await fs.readFile(this.platformPath(this.payloadRoot(), "manifest.json"), "utf8"));
   }
@@ -249,7 +256,7 @@ export class InstallerService {
       return {
         ...config,
         schemaVersion: 4,
-        stataExecutablePath: typeof config.stataExecutablePath === "string" ? config.stataExecutablePath : "",
+        stataExecutablePath: typeof config.stataExecutablePath === "string" ? this.normalizeStataExecutablePath(config.stataExecutablePath) : "",
         installations: config.installations || {}
       };
     } catch {
@@ -1079,8 +1086,9 @@ $registrations | ConvertTo-Json -Compress
     if (this.platform === "win32" && path.win32.extname(executablePath).toLowerCase() !== ".exe") {
       throw new Error("Select the Stata .exe file, such as Stata18.exe.");
     }
-    await requireFile(executablePath, "selected Stata executable");
-    await this.saveConfig({ stataExecutablePath: executablePath });
+    const resolvedExecutable = this.normalizeStataExecutablePath(executablePath);
+    await requireFile(resolvedExecutable, "selected Stata executable");
+    await this.saveConfig({ stataExecutablePath: resolvedExecutable });
     return this.status();
   }
 

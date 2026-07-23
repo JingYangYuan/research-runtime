@@ -20,7 +20,7 @@ const manifest = {
     "darwin-x64": "wheels/darwin-x64",
     "darwin-arm64": "wheels/darwin-arm64"
   },
-  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post4" }
+  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post5" }
 };
 
 let existingPaths;
@@ -418,7 +418,7 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   configStore = JSON.stringify({ schemaVersion: 4, stataExecutablePath: "C:\\Stata18\\Stata18.exe", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
-    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post4")) existingPaths.add(stataBinary());
+    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post5")) existingPaths.add(stataBinary());
     return fakeChild();
   };
   const { service } = makeService();
@@ -458,6 +458,15 @@ test("stores only an absolute Stata executable path", async () => {
   await assert.rejects(service.setStataExecutable("C:\\Stata18"), /Stata \.exe file/);
 });
 
+test("normalizes a selected macOS Stata app bundle to its console executable", async () => {
+  installMocks();
+  existingPaths.add("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
+  const status = await service.setStataExecutable("/Applications/Stata/StataMP.app");
+  assert.equal(status.stataExecutablePath, "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+  assert.equal(JSON.parse(configStore).stataExecutablePath, "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+});
+
 test("macOS Stata CLI reuses the shared managed Python and removes the obsolete dedicated runtime", async () => {
   installMocks();
   existingPaths.add(macPayload("python", "py-setup.pkg"));
@@ -474,7 +483,7 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
       if (record.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && record.args[1] === "venv") {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
       }
-      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post4")) {
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post5")) {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
       }
       return fakeChild();

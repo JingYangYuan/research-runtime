@@ -18,6 +18,7 @@ test("patched stata-cli uses native macOS batch invocation", async () => {
   assert.match(content, /\[self\.executable, "-b", "do", do_file\]/);
   assert.match(content, /f"Stata\{suffix\}\.app\/Contents\/MacOS\/stata-\{item\}"/);
   assert.match(content, /cwd=directory/);
+  assert.match(content, /root\.suffix\.lower\(\) == "\.app"/);
 });
 
 test("patched stata-cli resolves versioned Windows Stata executables", async () => {

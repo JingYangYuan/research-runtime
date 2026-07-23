@@ -732,8 +732,8 @@
           "sha256": "d5558e0c25a4cb0853cddad3d77da9891a08cb85dd9f9f91b9f8cd66e511e695"
         },
         {
-          "file": "wheels/darwin-arm64/stata_cli-0.5.2.post4-py3-none-any.whl",
-          "sha256": "65544e37e9d3838224d5c2e7f9e6a3d54e83a8e5050f1a71e1d0e840f0bfa9f2"
+          "file": "wheels/darwin-arm64/stata_cli-0.5.2.post5-py3-none-any.whl",
+          "sha256": "ef4e4b92f10d91a9aeeb1f44d798e59537410b41d02bf62b64c9ce7fd7815dbf"
         },
         {
           "file": "wheels/darwin-arm64/terminado-0.18.1-py3-none-any.whl",
