@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -16,9 +17,9 @@ const arch = process.arch;
 const target = platformKey(platform, arch);
 const python = process.env.PYTHON || (platform === "win32" ? "python" : "python3");
 
-function run(command, args) {
+function run(command, args, cwd = root) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: root, stdio: "inherit", shell: false });
+    const child = spawn(command, args, { cwd, stdio: "inherit", shell: false });
     child.on("error", reject);
     child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`${command} failed with ${code}`)));
   });
@@ -75,8 +76,21 @@ if (platform === "darwin") {
   );
 }
 if (process.env.PIP_INDEX_URL) pipArgs.push("--index-url", process.env.PIP_INDEX_URL);
-pipArgs.push(...manifest.packages.jupyter, manifest.packages.stataCli);
+pipArgs.push(...manifest.packages.jupyter, "click==8.1.8");
 await run(python, pipArgs);
+// Fetch the pinned upstream source only while building the payload.  Keeping
+// the 2.6 MB upstream snapshot out of this repository avoids maintaining a
+// duplicate copy; the small, reviewed patch below is applied before the
+// pure-Python batch-mode wheel is built.
+const stataCliSource = await mkdtemp(path.join(os.tmpdir(), "runtime-stata-cli-"));
+try {
+  await run("git", ["clone", "--quiet", "https://github.com/ashuiGordon/stata-cli.git", stataCliSource]);
+  await run("git", ["checkout", "--quiet", "1d95c460b07a597d4fe849781c7ba8fe0a9c78c6"], stataCliSource);
+  await run("git", ["apply", "--whitespace=nowarn", path.join(root, "patches", "stata-cli-batch.patch")], stataCliSource);
+  await run(python, ["-m", "pip", "wheel", "--no-deps", "--wheel-dir", wheelhouse, stataCliSource]);
+} finally {
+  await rm(stataCliSource, { recursive: true, force: true });
+}
 await writeIntegrity(payloadRoot, manifest, platform, arch);
 await writeFile(path.join(payloadRoot, ".prepared.json"), JSON.stringify({ schemaVersion: 1, target, preparedAt: new Date().toISOString() }, null, 2));
 process.stdout.write(`Offline payload prepared for ${target}.\n`);

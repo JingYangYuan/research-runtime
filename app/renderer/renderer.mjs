@@ -76,6 +76,7 @@ function setBusy(button, busy, label) {
 }
 
 function bundledTarget(runtime) {
+  if (runtime === "stata") return "适配版 stata-cli";
   const target = currentStatus?.availableVersions?.[runtime];
   if (!target) return "内置锁定版本";
   if (Array.isArray(target)) {
@@ -88,7 +89,7 @@ function bundledTarget(runtime) {
 function installHint(id, runtime = currentStatus?.runtimes?.[id]) {
   if (id === "stata") {
     return runtime?.installed && runtime.source === "managed"
-      ? `已安装内置稳定版：${runtime.version}。可重新安装以修复。`
+      ? "已适配 stata-cli。可重新安装以修复。"
       : `内置稳定版将安装：${bundledTarget("stata")}。`;
   }
   if (channels[id] === "latest") {
@@ -129,7 +130,7 @@ function runtimeNote(id, runtime) {
   if (runtime.source === "local") return "已检测到本机版本。可另装内置稳定版到应用隔离目录，本机环境保持不变。";
   if (runtime.source === "system") return "已检测到系统级版本。内置稳定版不会替换它。";
   if (runtime.source === "legacy") return "请先完成上方迁移，再分别安装和管理。";
-  return id === "stata" ? "配置授权位置后，即可安装独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
+  return id === "stata" ? "配置授权位置后，即可安装通过 Stata 批处理执行的独立 CLI 环境。" : "选择内置稳定版安装，或选择在线最新版安装当前稳定版本。";
 }
 
 function actionLabel(id, runtime) {
@@ -159,7 +160,9 @@ function renderRuntime(id, runtime) {
   source.textContent = sourceNames[runtime.source] || "";
   source.hidden = runtime.source === "none";
   source.className = `status-pill ${runtime.source}`;
-  version.textContent = runtime.installed ? `已安装 ${runtime.version}` : runtime.source === "legacy" ? "等待迁移" : "尚未安装";
+  version.textContent = runtime.installed
+    ? id === "stata" ? "已适配 stata-cli" : `已安装 ${runtime.version}`
+    : runtime.source === "legacy" ? "等待迁移" : "尚未安装";
   note.textContent = runtimeNote(id, runtime);
   if (install) {
     install.textContent = actionLabel(id, runtime);

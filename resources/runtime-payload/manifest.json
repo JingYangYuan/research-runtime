@@ -19,6 +19,6 @@
   },
   "packages": {
     "jupyter": ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"],
-    "stataCli": "stata-cli==0.5.2"
+    "stataCli": "stata-cli==0.5.2.post2"
   }
 }

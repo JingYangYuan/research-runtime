@@ -55,7 +55,12 @@ function run(command, args, { cwd, env, onLog, verbatim } = {}) {
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`${command} exited with ${code}: ${stderr.trim()}`));
+      else {
+        const error = new Error(`${command} exited with ${code}: ${stderr.trim()}`);
+        error.exitCode = code;
+        error.stderr = stderr.trim();
+        reject(error);
+      }
     });
   });
 }
@@ -507,7 +512,9 @@ export class InstallerService {
         installed: true,
         source: "managed",
         removable: true,
-        version: stataRecord.version || manifest?.packages?.stataCli?.replace(/^stata-cli==/, "") || "",
+        // Keep the package release number in the installation record for
+        // upgrades, but do not surface an implementation version to users.
+        version: "适配版 stata-cli",
         channel: "bundled",
         executable: this.paths.stataCliBinary,
         dependsOn: stataRecord.pythonSource === "managed" ? ["python"] : []
@@ -565,7 +572,7 @@ export class InstallerService {
         python: { name: "Python", version: this.bundledPythonVersion(manifest) },
         jupyter: requirements(manifest.packages.jupyter).map(packageVersion),
         r: { name: "R", version: manifest.r.version },
-        stata: packageVersion(manifest.packages.stataCli)
+        stata: { name: "适配版 stata-cli", version: "" }
       } : null,
       stataInstallPath: config.stataInstallPath || "",
       stataLicensePath: config.stataLicensePath || "",
@@ -735,23 +742,92 @@ export class InstallerService {
     return channel === "latest" ? this.latestInstaller(runtime, expectedVersion) : this.bundledInstaller(manifest, runtime);
   }
 
-  async windowsPythonRegistration(version) {
-    if (this.platform !== "win32") return "";
+  async windowsPythonRegistrations(version) {
+    if (this.platform !== "win32") return [];
     const minor = pythonMinorVersion(version);
-    if (!/^\d+\.\d+$/.test(minor)) return "";
+    if (!/^\d+\.\d+$/.test(minor)) return [];
     const keyPath = `Software\\Python\\PythonCore\\${minor}\\InstallPath`;
     const script = `
-$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${keyPath}')
-if ($null -ne $key) {
-  try {
-    $value = $key.GetValue('')
-    if ($null -ne $value) { [Console]::Out.Write([string]$value) }
-  } finally {
-    $key.Dispose()
+$registrations = @()
+foreach ($entry in @(
+  [PSCustomObject]@{ scope = 'HKCU'; hive = [Microsoft.Win32.Registry]::CurrentUser },
+  [PSCustomObject]@{ scope = 'HKLM'; hive = [Microsoft.Win32.Registry]::LocalMachine }
+)) {
+  $key = $entry.hive.OpenSubKey('${keyPath}')
+  if ($null -ne $key) {
+    try {
+      $value = $key.GetValue('')
+      if ($null -ne $value) {
+        $registrations += [PSCustomObject]@{ scope = $entry.scope; path = [string]$value }
+      }
+    } finally {
+      $key.Dispose()
+    }
   }
 }
+$registrations | ConvertTo-Json -Compress
 `;
-    return probe("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+    const output = await probe("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+    if (!output) return [];
+    try {
+      const parsed = JSON.parse(output);
+      return (Array.isArray(parsed) ? parsed : [parsed]).filter((entry) => entry && typeof entry.path === "string" && entry.path);
+    } catch {
+      return [];
+    }
+  }
+
+  pythonInstallationFailure(error) {
+    const exitCode = Number.isInteger(error?.exitCode) ? `Python installer exited with ${error.exitCode}. ` : "";
+    return new Error(`${exitCode}Managed Python was not created. Check ${this.paths.pythonInstallerLog} for installer details, then retry.`);
+  }
+
+  async recoverWindowsPythonInstallation({ candidate, installArguments, installerError }) {
+    if (await exists(this.paths.pythonBinary)) {
+      this.log("Python installer returned a non-zero exit code after creating managed Python; accepting the completed installation.");
+      return;
+    }
+
+    const registrations = await this.windowsPythonRegistrations(candidate.version);
+    const foreignRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) !== normalizeWindowsPath(this.paths.pythonHome));
+    if (foreignRegistration) {
+      throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${foreignRegistration.path}, ${foreignRegistration.scope}). 科研运行时 will not modify that Python installation. Check ${this.paths.pythonInstallerLog}, repair or remove the stale registration, then try again.`);
+    }
+
+    if (registrations.length) {
+      this.log("Detected a stale registration for the missing managed Python. Repairing the registered managed instance instead of uninstalling it.");
+      this.progress("python", "repairing", "Repairing the missing managed Python files.");
+      try {
+        await run(candidate.installer, ["/repair", ...installArguments], { onLog: (message) => this.log(message) });
+      } catch (error) {
+        if (await exists(this.paths.pythonBinary)) {
+          this.log("Python repair returned a non-zero exit code after creating managed Python; accepting the completed installation.");
+          return;
+        }
+        throw this.pythonInstallationFailure(error);
+      }
+    } else {
+      if (await exists(this.paths.pythonHome)) {
+        this.log("Removing the incomplete managed Python directory before retrying the installer.");
+        this.assertManagedPath(this.paths.pythonHome);
+        await this.stopManagedRuntimeProcesses(this.paths.pythonHome);
+        await fs.rm(this.paths.pythonHome, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+      } else if (installerError?.exitCode === 1603) {
+        this.log("Python installer returned 1603 without creating a registration. Retrying once for a transient installer failure.");
+      }
+      this.progress("python", "repairing", "Retrying the isolated Python installation.");
+      try {
+        await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });
+      } catch (error) {
+        if (await exists(this.paths.pythonBinary)) {
+          this.log("Python installer returned a non-zero exit code after creating managed Python; accepting the completed installation.");
+          return;
+        }
+        throw this.pythonInstallationFailure(error);
+      }
+    }
+
+    if (!(await exists(this.paths.pythonBinary))) throw this.pythonInstallationFailure(installerError);
   }
 
   async recordInstallation(name, record) {
@@ -785,16 +861,18 @@ if ($null -ne $key) {
         if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
           this.progress("python", "installing", "Installing CPython.");
           const installArguments = ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_pip=1", `TargetDir=${this.paths.pythonHome}`, "/log", this.paths.pythonInstallerLog];
-          await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });
+          let installerError;
+          try {
+            await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });
+          } catch (error) {
+            if (error.exitCode !== 1603) throw error;
+            installerError = error;
+          }
+          if (installerError && await exists(this.paths.pythonBinary)) {
+            this.log("Python installer returned 1603 after creating managed Python; accepting the completed installation.");
+          }
           if (!(await exists(this.paths.pythonBinary))) {
-            const registeredPath = await this.windowsPythonRegistration(candidate.version);
-            if (registeredPath && normalizeWindowsPath(registeredPath) === normalizeWindowsPath(this.paths.pythonHome)) {
-              this.log("Detected a stale registration for the missing managed Python. Repairing the registered managed instance instead of uninstalling it.");
-              this.progress("python", "repairing", "Repairing the missing managed Python files.");
-              await run(candidate.installer, ["/repair", ...installArguments], { onLog: (message) => this.log(message) });
-            } else if (registeredPath) {
-              throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${registeredPath}). 科研运行时 will not modify that Python installation; repair or remove the stale registration, then try again.`);
-            }
+            await this.recoverWindowsPythonInstallation({ candidate, installArguments, installerError });
           }
         }
         await requireFile(this.paths.pythonBinary, "managed Python executable (check python-install.log for installer details)");
@@ -991,29 +1069,8 @@ if ($null -ne $key) {
     if (!isAbsolutePath(licensePath, this.platform)) throw new Error("Select the absolute path of the activated Stata license file.");
     await requireFile(licensePath, "selected Stata license file");
     if (!(await exists(installPath))) throw new Error("The selected Stata installation directory does not exist.");
-    await requireFile(this.stataPythonApiPath(installPath), "Stata Python API module (sfi.py)");
     await this.saveConfig({ stataInstallPath: installPath, stataLicensePath: licensePath });
     return this.status();
-  }
-
-  stataPythonApiPath(stataInstallPath) {
-    return this.platform === "win32"
-      ? path.win32.join(stataInstallPath, "ado", "base", "py", "sfi.py")
-      : path.posix.join(stataInstallPath, "ado", "base", "py", "sfi.py");
-  }
-
-  async configureStataPythonApi(stataInstallPath) {
-    const module = this.stataPythonApiPath(stataInstallPath);
-    await requireFile(module, "Stata Python API module (sfi.py)");
-    const moduleDirectory = this.platform === "win32" ? path.win32.dirname(module) : path.posix.dirname(module);
-    const script = [
-      "import pathlib, site, sys",
-      "target = pathlib.Path(site.getsitepackages()[0]) / 'runtime_provisioner_stata.pth'",
-      "target.write_text(sys.argv[1] + '\\n', encoding='utf-8')",
-      "print(target)"
-    ].join("; ");
-    this.progress("stata", "configuration", "Linking the licensed Stata Python API to the isolated stata-cli environment.");
-    await run(this.stataPythonBinary(), ["-c", script, moduleDirectory], { onLog: (message) => this.log(message) });
   }
 
   async installStataCli() {
@@ -1045,7 +1102,6 @@ if ($null -ne $key) {
       }
       this.progress("stata", "packages", "Installing bundled stata-cli.");
       await run(this.stataPythonBinary(), ["-m", "pip", "install", "--no-index", "--find-links", wheelhouse, "--upgrade", manifest.packages.stataCli], { onLog: (message) => this.log(message) });
-      await this.configureStataPythonApi(current.stataInstallPath);
       await this.recordInstallation("stata", {
         channel: "bundled",
         version: manifest.packages.stataCli.replace(/^stata-cli==/, ""),
@@ -1063,12 +1119,9 @@ if ($null -ne $key) {
     if (!config.stataInstallPath || !config.stataLicensePath) throw new Error("Select the licensed Stata installation and license file first.");
     await requireFile(this.paths.stataCliBinary, "stata-cli executable");
     await requireFile(config.stataLicensePath, "selected Stata license file");
-    const stataPythonApi = this.stataPythonApiPath(config.stataInstallPath);
-    await requireFile(stataPythonApi, "Stata Python API module (sfi.py)");
-    const stataPythonDirectory = this.platform === "win32" ? path.win32.dirname(stataPythonApi) : path.posix.dirname(stataPythonApi);
-    this.progress("stata", "validating", "Checking the selected Stata installation.");
-    await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "detect"], {
-      env: { STATA_PATH: config.stataInstallPath, PYTHONPATH: `${stataPythonDirectory}${this.platform === "win32" ? ";" : ":"}${process.env.PYTHONPATH || ""}` },
+    this.progress("stata", "validating", "Checking the selected Stata installation through batch-mode stata-cli.");
+    await run(this.paths.stataCliBinary, ["--stata-path", config.stataInstallPath, "--no-daemon", "run", "display 1"], {
+      env: { STATA_PATH: config.stataInstallPath },
       onLog: (message) => this.log(message)
     });
     return this.status();

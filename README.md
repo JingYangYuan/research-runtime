@@ -19,7 +19,7 @@ A local runtime installer and manager for Windows x64 and macOS Apple Silicon.
 
 - 管理 Python、JupyterLab/Notebook、R 和 `stata-cli`。
 - 不修改或删除已有的本机/系统运行时。
-- Stata CLI 使用用户在应用中选择的已授权 Stata 17+ 安装目录；不附带、读取或修改许可证。
+- Stata CLI 使用内置适配版 `stata-cli` 和用户在应用中选择的已授权 Stata 17+ 安装目录；命令通过 Stata batch mode 执行，不依赖外部 Python 加载 PyStata；不附带、读取或修改许可证。
 - 命令行集成仅作用于当前用户：Windows 写入用户 `PATH`，macOS 更新 zsh/bash 启动文件。
 - 生成可复制的 AI Agent 记忆提示词；不写入 Agent 配置或记忆目录。
 
@@ -50,8 +50,8 @@ The bundled Python version differs by platform. Download the installer that matc
 
 - Manages Python, JupyterLab/Notebook, R, and `stata-cli`.
 - Never changes or removes existing local or system runtimes.
-- Stata CLI uses the user-selected, licensed Stata 17+ installation; the app never ships, reads, or changes a license.
-- Command-line integration is user-scoped only: Windows updates user `PATH`; macOS updates zsh/bash startup files.
+- Stata CLI uses a bundled adapted `stata-cli` and the user-selected, licensed Stata 17+ installation. Commands run through Stata batch mode rather than PyStata in external Python; the app never ships, reads, or changes a license.
+- Command-line integration is user-scoped only: Windows updates user `PATH`, macOS updates zsh/bash startup files.
 - Generates a copyable AI Agent memory prompt and never writes to agent configuration or memory directories.
 
 ### Install and build

@@ -174,12 +174,15 @@ export function createAgentRuntimeContext({ paths, runtimes, stataInstallPath, c
     ? `
 ## Stata CLI 执行协议
 
-- 默认以 JSON 供 Agent 解析，并将全局选项放在子命令之前。Bash 调用前缀：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json <命令>)\`。
+- 此内置补丁版直接调用 Stata 的控制台 batch 二进制，不依赖 PyStata。\`stata-cli\` 会根据当前操作系统和所选安装目录自动选择可用的 MP、SE、BE 或标准 Stata；不要在 Agent 命令中硬编码 \`stata-mp\`、\`-b do\` 或 Windows 参数。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
+- 首次或会话不存在时，先运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon start)\`。注意：\`--stata-path\` 不能放在 \`daemon start\` 之后。
 - 执行 Stata 代码：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json run "<Stata 代码>")\`。
-- 执行 do 文件：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json do "<绝对 do 文件路径>")\`。
-- 检查数据与结果：优先使用 \`--json data\`、\`--json vars\`、\`--json frame\`、\`--json return\`、\`--json matrix\`、\`--json labels\` 和 \`--json macro\`。
-- 查 Stata 语法或参考资料：使用 \`--json help "<topic>"\`；需要内置参考时先运行 \`skill --list\`，再运行 \`skill "<topic>"\`。
-- 有图形输出时，显式指定 \`--graphs-dir "<工作区绝对目录>" --graph-format png\`；长任务可增加 \`--timeout <秒数>\`。默认允许 daemon 复用会话；仅在隔离或故障排查时使用 \`--no-daemon\`。
+- 内联代码一行一条 Stata 命令，使用换行分隔；复杂分析优先写入绝对路径的 \`.do\` 文件后执行，不要用 shell 风格分号串联 Stata 命令。
+- 执行 do 文件：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json do "<绝对 do 文件路径>")\`。连续任务复用默认 daemon，会话状态可供随后 \`data\`、\`vars\`、\`frame\` 等查询使用。
+- 检查数据与结果：在已启动 daemon 后使用 \`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json data)\`、\`vars\`、\`frame\`、\`return\`、\`matrix\`、\`labels\` 和 \`macro\`。
+- 图形必须在 Stata 代码或 do 文件中显式导出，例如 \`graph export "<工作区绝对路径>/figure.png", replace\`；不要假设 \`--graphs-dir\` 会自动保存当前图形。
+- 仅在一次性隔离执行或排障时使用 \`--no-daemon\`；长任务可在全局选项中加入 \`--timeout <秒数>\`。需要结束会话时运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon stop)\`。
+- 查 Stata 语法：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json help "<topic>")\`；内置资料使用 \`skill --list\` 与 \`skill "<topic>"\`。
 - JSON 不适用或用户明确要求人类可读输出时，才省略 \`--json\` 并可加 \`--compact\`。
 `
     : "";

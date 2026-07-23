@@ -47,13 +47,19 @@ test("agent context includes commands and Stata directory but never a license pa
   assert.match(context, /stata-cli/);
   assert.match(context, /E:\\Stata18/);
   assert.match(context, /Stata CLI 执行协议/);
+  assert.match(context, /根据当前操作系统和所选安装目录自动选择可用的 MP、SE、BE 或标准 Stata/);
+  assert.doesNotMatch(context, /macOS 为 `stata-mp -b do`/);
   assert.match(context, /--stata-path "E:\/Stata18" --json/);
   assert.match(context, /Bash\("C:\/Users\/researcher\/AppData\/Roaming\/runtime-provisioner\/managed-runtime\/stata-cli-env\/Scripts\/stata-cli\.exe"/);
   assert.match(context, /--json run/);
   assert.match(context, /--json do/);
   assert.match(context, /--json data/);
-  assert.match(context, /--graphs-dir/);
+  assert.match(context, /daemon start/);
+  assert.match(context, /graph export/);
+  assert.match(context, /换行分隔/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
+  assert.match(context, /不请求、读取、复制或披露任何 Stata 许可证文件或许可证路径/);
+  assert.match(context, /不执行 Stata 激活或许可证变更/);
 });
 
 test("macOS shell integration preserves existing startup files and expands PATH", async () => {
