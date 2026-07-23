@@ -20,7 +20,7 @@ const manifest = {
     "darwin-x64": "wheels/darwin-x64",
     "darwin-arm64": "wheels/darwin-arm64"
   },
-  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post2" }
+  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post4" }
 };
 
 let existingPaths;
@@ -419,7 +419,7 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
-    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post2")) existingPaths.add(stataBinary());
+    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post4")) existingPaths.add(stataBinary());
     return fakeChild();
   };
   const { service } = makeService();
@@ -451,7 +451,7 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
       if (record.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && record.args[1] === "venv") {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
       }
-      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post2")) {
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post4")) {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
       }
       return fakeChild();

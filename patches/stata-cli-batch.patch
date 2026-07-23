@@ -10,7 +10,7 @@ index 6feadfc..d3c8f6e 100644
  name = "stata-cli"
 -version = "0.5.2"
 -description = "Command-line interface for running Stata commands via PyStata"
-+version = "0.5.2.post2"
++version = "0.5.2.post4"
 +description = "Command-line interface for running Stata commands via Stata batch mode"
  readme = "README.md"
  requires-python = ">=3.9"
@@ -35,7 +35,7 @@ index 0000000..044c4c8
 +
 +setup(
 +    name="stata-cli",
-+    version="0.5.2.post2",
++    version="0.5.2.post4",
 +    description="Command-line interface for running Stata commands via Stata batch mode",
 +    package_dir={"": "src"},
 +    packages=find_packages("src"),
@@ -52,7 +52,7 @@ index 7225152..c77b471 100644
 +++ b/src/stata_cli/__init__.py
 @@ -1 +1 @@
 -__version__ = "0.5.2"
-+__version__ = "0.5.2.post2"
++__version__ = "0.5.2.post4"
 
 diff --git a/src/stata_cli/daemon.py b/src/stata_cli/daemon.py
 index ae755b7..e21e945 100644
@@ -122,7 +122,7 @@ index 87908bb..0371c70 100644
      success: bool
      output: str
      error: str
-@@ -36,599 +32,147 @@ class Result:
+@@ -36,599 +32,148 @@ class Result:
          return json.dumps(asdict(self), ensure_ascii=False, indent=2)
  
  
@@ -244,6 +244,7 @@ index 87908bb..0371c70 100644
 -    # ── public API ────────────────────────────────────────────────────────
 +                completed = subprocess.run(
 +                    self._command(str(do_file)), text=True, capture_output=True,
++                    cwd=directory,
 +                    timeout=timeout, check=False,
 +                )
 +            except subprocess.TimeoutExpired:
@@ -873,7 +874,7 @@ index d80ab36..44dd308 100644
  
  
  PLATFORM = platform.system()
-@@ -112,6 +113,41 @@ def get_pystata_path(stata_path: str) -> str | None:
+@@ -112,6 +113,47 @@ def get_pystata_path(stata_path: str) -> str | None:
      return None
  
  
@@ -909,6 +910,12 @@ index d80ab36..44dd308 100644
 +        candidate = root / name
 +        if candidate.is_file():
 +            return str(candidate)
++    if IS_WINDOWS:
++        # Recent Windows installers can expose only a versioned executable,
++        # such as Stata18.exe, instead of the edition-specific legacy names.
++        for candidate in sorted(root.glob("Stata*.exe")):
++            if candidate.is_file():
++                return str(candidate)
 +    return None
 +
 +
