@@ -1,13 +1,13 @@
 {
   "name": "runtime-provisioner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "科研运行时：面向 macOS 与 Windows 的 Python/Jupyter、R 和授权 Stata CLI 安装工具。",
+  "description": "科研运行时：面向 macOS 与 Windows 的 Python/Jupyter、R 和 Stata CLI 安装工具。",
   "type": "module",
   "main": "app/main.mjs",
   "scripts": {
     "dev": "electron .",
-    "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs",
+    "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs tests/stata-cli-batch.test.mjs",
     "prepare:payload": "node scripts/prepare-payload.mjs",
     "verify:payload": "node scripts/verify-payload.mjs",
     "package:win": "pnpm verify:payload && electron-builder --win nsis --x64",

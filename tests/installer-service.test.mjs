@@ -20,7 +20,7 @@ const manifest = {
     "darwin-x64": "wheels/darwin-x64",
     "darwin-arm64": "wheels/darwin-arm64"
   },
-  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2" }
+  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post4" }
 };
 
 let existingPaths;
@@ -259,15 +259,19 @@ test("reinstalls the bundled Python base when repair is explicitly requested", a
   assert.ok(spawnCalls.some((call) => call.command.endsWith("py-setup.exe")));
 });
 
-test("repairs a stale registration for the missing managed Python without uninstalling it", async () => {
+test("repairs a managed Python registration after installer error 1603 without uninstalling it", async () => {
   installMocks();
   existingPaths.add(payload("python", "py-setup.exe"));
   spawnImpl = (record) => {
-    if (record.command.endsWith("py-setup.exe") && record.args.includes("/repair")) {
-      existingPaths.add(managedPython());
+    if (record.command.endsWith("py-setup.exe")) {
+      if (record.args.includes("/repair")) {
+        existingPaths.add(managedPython());
+        return fakeChild();
+      }
+      return fakeChild({ code: 1603 });
     }
     if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
-      return fakeChild({ stdout: managed("python") });
+      return fakeChild({ stdout: JSON.stringify([{ scope: "HKCU", path: managed("python") }]) });
     }
     return fakeChild();
   };
@@ -281,18 +285,76 @@ test("repairs a stale registration for the missing managed Python without uninst
   assert.equal(existingPaths.has(managedPython()), true);
 });
 
-test("does not remove a differently registered Python when the managed install is missing", async () => {
+test("accepts Python created despite installer error 1603", async () => {
   installMocks();
   existingPaths.add(payload("python", "py-setup.exe"));
   spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) {
+      existingPaths.add(managedPython());
+      return fakeChild({ code: 1603 });
+    }
+    return fakeChild();
+  };
+  const { service, logs } = makeService();
+  await service.installPython();
+  assert.equal(spawnCalls.filter((call) => call.command.endsWith("py-setup.exe")).length, 1);
+  assert.ok(logs.some((line) => line.includes("returned 1603 after creating managed Python")));
+  assert.equal(existingPaths.has(managedPython()), true);
+});
+
+test("does not remove a differently registered Python when installer error 1603 leaves the managed install missing", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) return fakeChild({ code: 1603 });
     if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
-      return fakeChild({ stdout: "C:\\Users\\researcher\\Python312" });
+      return fakeChild({ stdout: JSON.stringify([{ scope: "HKLM", path: "C:\\Users\\researcher\\Python312" }]) });
     }
     return fakeChild();
   };
   const { service } = makeService();
-  await assert.rejects(service.installPython(), /will not modify that Python installation/);
+  await assert.rejects(service.installPython(), (error) => {
+    assert.match(error.message, /will not modify that Python installation/);
+    assert.match(error.message, /python-install\.log/);
+    return true;
+  });
   assert.equal(spawnCalls.filter((call) => call.command.endsWith("py-setup.exe") && call.args.includes("/uninstall")).length, 0);
+  assert.equal(removalCalls.some((call) => call.file === managed("python")), false);
+});
+
+test("removes only an incomplete managed Python directory before retrying error 1603", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  existingPaths.add(managed("python"));
+  existingPaths.add(managed("python", "partial-file"));
+  let installerAttempts = 0;
+  spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) {
+      installerAttempts += 1;
+      if (installerAttempts === 2) existingPaths.add(managedPython());
+      return fakeChild({ code: installerAttempts === 1 ? 1603 : 0 });
+    }
+    if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) return fakeChild({ stdout: "[]" });
+    return fakeChild();
+  };
+  const { service, logs } = makeService();
+  await service.installPython();
+  assert.equal(installerAttempts, 2);
+  assert.ok(removalCalls.some((call) => call.file === managed("python")));
+  assert.ok(logs.some((line) => line.includes("incomplete managed Python directory")));
+  assert.equal(existingPaths.has(managedPython()), true);
+});
+
+test("reports the installer log after repeated error 1603", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) return fakeChild({ code: 1603 });
+    if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) return fakeChild({ stdout: "[]" });
+    return fakeChild();
+  };
+  const { service } = makeService();
+  await assert.rejects(service.installPython(), /exited with 1603.*python-install\.log/);
 });
 
 test("installs Jupyter in an isolated environment from the offline wheelhouse", async () => {
@@ -352,24 +414,48 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   installMocks();
   existingPaths.add(managedPython());
   existingPaths.add(payload("wheels", "win32-x64"));
-  existingPaths.add("C:\\Stata18");
-  existingPaths.add("C:\\Stata18\\stata.lic");
-  existingPaths.add("C:\\Stata18\\ado\\base\\py\\sfi.py");
-  configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
+  existingPaths.add("C:\\Stata18\\Stata18.exe");
+  configStore = JSON.stringify({ schemaVersion: 4, stataExecutablePath: "C:\\Stata18\\Stata18.exe", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
-    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2")) existingPaths.add(stataBinary());
+    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post4")) existingPaths.add(stataBinary());
     return fakeChild();
   };
   const { service } = makeService();
   await service.installStataCli();
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.includes(managed("stata-cli-env"))));
   assert.equal(spawnCalls.some((call) => call.args.includes(managed("jupyter-env"))), false);
-  assert.ok(spawnCalls.some((call) => call.command === stataPython() && call.args.some((arg) => arg.includes("runtime_provisioner_stata.pth"))));
-  assert.equal(spawnCalls.some((call) => call.args.includes("import sfi; print(sfi.__file__)")), false);
-  const validation = spawnCalls.find((call) => call.command === stataBinary() && call.args.includes("detect"));
-  assert.match(validation.options.env.PYTHONPATH, /^C:\\Stata18\\ado\\base\\py;/);
+  assert.equal(spawnCalls.some((call) => call.args.some((arg) => arg.includes("runtime_provisioner_stata.pth"))), false);
+  assert.equal(spawnCalls.some((call) => call.args.some((arg) => arg.includes("import sfi"))), false);
+  const validation = spawnCalls.find((call) => call.command === stataBinary() && call.args.includes("run"));
+  assert.ok(validation.args.includes("--no-daemon"));
+  assert.ok(validation.args.includes("C:\\Stata18\\Stata18.exe"));
+  assert.equal(validation.options.env.PYTHONPATH, undefined);
   assert.match(configStore, /"stata"/);
+});
+
+test("requires a selected Stata executable and never reuses legacy directory or license settings", async () => {
+  installMocks();
+  configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
+  const { service } = makeService();
+  const status = await service.status();
+  assert.equal(status.stataExecutablePath, "");
+  assert.equal(status.stataReady, false);
+  await assert.rejects(service.installStataCli(), /Select the installed Stata executable/);
+});
+
+test("stores only an absolute Stata executable path", async () => {
+  installMocks();
+  existingPaths.add("C:\\Stata18\\Stata18.exe");
+  configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "C:\\Stata18", stataLicensePath: "C:\\Stata18\\stata.lic", installations: {} });
+  const { service } = makeService();
+  const status = await service.setStataExecutable("C:\\Stata18\\Stata18.exe");
+  assert.equal(status.stataExecutablePath, "C:\\Stata18\\Stata18.exe");
+  const config = JSON.parse(configStore);
+  assert.equal(config.stataExecutablePath, "C:\\Stata18\\Stata18.exe");
+  assert.equal("stataInstallPath" in config, false);
+  assert.equal("stataLicensePath" in config, false);
+  await assert.rejects(service.setStataExecutable("C:\\Stata18"), /Stata \.exe file/);
 });
 
 test("macOS Stata CLI reuses the shared managed Python and removes the obsolete dedicated runtime", async () => {
@@ -377,12 +463,10 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
   existingPaths.add(macPayload("python", "py-setup.pkg"));
   try {
     existingPaths.add(macPayload("wheels", "darwin-arm64"));
-    existingPaths.add("/Applications/Stata");
-    existingPaths.add("/Applications/Stata/stata.lic");
-    existingPaths.add("/Applications/Stata/ado/base/py/sfi.py");
+    existingPaths.add("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
     existingPaths.add("/fake/appData/managed-runtime/stata-python");
     existingPaths.add("/fake/appData/managed-runtime/stata-python/bin/python3");
-    configStore = JSON.stringify({ schemaVersion: 3, stataInstallPath: "/Applications/Stata", stataLicensePath: "/Applications/Stata/stata.lic", installations: {} });
+    configStore = JSON.stringify({ schemaVersion: 4, stataExecutablePath: "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp", installations: {} });
     spawnImpl = (record) => {
       if (record.command === "pkgutil" && record.args.includes(macPayload("python", "py-setup.pkg"))) {
         existingPaths.add(`${record.args.at(-1)}/Python_Framework.pkg/Payload`);
@@ -390,7 +474,7 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
       if (record.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && record.args[1] === "venv") {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
       }
-      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2")) {
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post4")) {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
       }
       return fakeChild();
@@ -447,9 +531,8 @@ test("status distinguishes managed, local, system and legacy sources", async () 
   existingPaths.add(stataBinary());
   existingPaths.add(managed("R", "bin", "R.exe"));
   configStore = JSON.stringify({
-    schemaVersion: 3,
-    stataInstallPath: "C:\\Stata18",
-    stataLicensePath: "C:\\Stata18\\stata.lic",
+    schemaVersion: 4,
+    stataExecutablePath: "C:\\Stata18\\Stata18.exe",
     installations: {
       python: { version: "3.12.10", channel: "bundled" },
       jupyter: { version: "4.6.2", channel: "bundled", pythonSource: "managed" },
@@ -463,6 +546,7 @@ test("status distinguishes managed, local, system and legacy sources", async () 
   assert.deepEqual(status.runtimes.python.dependents, ["jupyter", "stata"]);
   assert.equal(status.runtimes.jupyter.removable, true);
   assert.equal(status.runtimes.stata.removable, true);
+  assert.equal(status.runtimes.stata.version, "适配版 stata-cli");
   assert.equal(status.runtimes.r.removable, true);
   assert.equal(status.legacy.present, false);
   assert.deepEqual(status.availableVersions.python, { name: "Python", version: "3.12.10" });
@@ -519,9 +603,8 @@ test("syncs managed command paths in priority order without replacing unrelated 
   existingPaths.add(managed("R", "bin", "R.exe"));
   existingPaths.add(managed("R", "bin"));
   configStore = JSON.stringify({
-    schemaVersion: 3,
-    stataInstallPath: "E:\\Stata18",
-    stataLicensePath: "E:\\Stata18\\STATA.LIC",
+    schemaVersion: 4,
+    stataExecutablePath: "E:\\Stata18\\Stata18.exe",
     installations: {
       python: { version: "3.12.10", channel: "bundled" },
       jupyter: { version: "4.6.2", pythonSource: "managed" },
@@ -541,7 +624,7 @@ test("syncs managed command paths in priority order without replacing unrelated 
     "C:\\Existing",
     "C:\\Tools"
   ].join(";"));
-  assert.equal(environmentStore.writes.at(-1).stataPath, "E:\\Stata18");
+  assert.equal(environmentStore.writes.at(-1).stataPath, "E:\\Stata18\\Stata18.exe");
   assert.doesNotMatch(await service.agentPrompt().then((prompt) => prompt.text), /STATA\.LIC/);
 });
 
@@ -565,11 +648,10 @@ test("removing Stata CLI preserves an externally changed STATA_PATH", async () =
   existingPaths.add(stataBinary());
   existingPaths.add(managed("stata-cli-env", "Scripts"));
   configStore = JSON.stringify({
-    schemaVersion: 3,
-    stataInstallPath: "E:\\Stata18",
-    stataLicensePath: "E:\\Stata18\\STATA.LIC",
+    schemaVersion: 4,
+    stataExecutablePath: "E:\\Stata18\\Stata18.exe",
     installations: { stata: { version: "0.5.2", pythonSource: "local" } },
-    commandIntegration: { pathEntries: [managed("stata-cli-env", "Scripts")], stataPath: "E:\\Stata18" }
+    commandIntegration: { pathEntries: [managed("stata-cli-env", "Scripts")], stataPath: "E:\\Stata18\\Stata18.exe" }
   });
   environmentStore.state = { path: `${managed("stata-cli-env", "Scripts")};C:\\Existing`, stataPath: "E:\\ExternalStata" };
   const { service } = makeService();
@@ -595,15 +677,14 @@ test("removes a partial managed runtime when its executable was already deleted"
   assert.equal(JSON.parse(configStore).installations.stata, undefined);
 });
 
-test("removes only the selected managed Jupyter environment and preserves diagnostic data and Stata paths", async () => {
+test("removes only the selected managed Jupyter environment and preserves diagnostic data and the Stata executable selection", async () => {
   installMocks();
   existingPaths.add(jupyterBinary());
   existingPaths.add(managed("downloads", "python", "cached.exe"));
   existingPaths.add(managed("python-install.log"));
   configStore = JSON.stringify({
-    schemaVersion: 3,
-    stataInstallPath: "C:\\Stata18",
-    stataLicensePath: "C:\\Stata18\\stata.lic",
+    schemaVersion: 4,
+    stataExecutablePath: "C:\\Stata18\\Stata18.exe",
     installations: { jupyter: { version: "4.6.2", pythonSource: "local" } }
   });
   const { service } = makeService();
@@ -612,7 +693,7 @@ test("removes only the selected managed Jupyter environment and preserves diagno
   assert.equal(existingPaths.has(managed("downloads", "python", "cached.exe")), true);
   assert.equal(existingPaths.has(managed("python-install.log")), true);
   const config = JSON.parse(configStore);
-  assert.equal(config.stataInstallPath, "C:\\Stata18");
+  assert.equal(config.stataExecutablePath, "C:\\Stata18\\Stata18.exe");
   assert.equal(config.installations.jupyter, undefined);
 });
 
@@ -637,15 +718,14 @@ test("requires Python dependents to be included and then cascades removal safely
   assert.deepEqual(installations, {});
 });
 
-test("migrates a legacy shared environment without deleting the Python base or Stata paths", async () => {
+test("migrates a legacy shared environment without deleting the Python base or Stata executable selection", async () => {
   installMocks();
   existingPaths.add(managed("python-env", "Scripts", "jupyter.exe"));
   existingPaths.add(managed("python-env", "Scripts", "stata-cli.exe"));
   existingPaths.add(managedPython());
   configStore = JSON.stringify({
-    schemaVersion: 2,
-    stataInstallPath: "C:\\Stata18",
-    stataLicensePath: "C:\\Stata18\\stata.lic",
+    schemaVersion: 4,
+    stataExecutablePath: "C:\\Stata18\\Stata18.exe",
     installations: { python: { version: "3.12.10", jupyterVersion: "4.6.2" } }
   });
   const { service } = makeService();
@@ -656,7 +736,7 @@ test("migrates a legacy shared environment without deleting the Python base or S
   const config = JSON.parse(configStore);
   assert.equal(config.installations.python.version, "3.12.10");
   assert.equal(config.installations.python.jupyterVersion, undefined);
-  assert.equal(config.stataInstallPath, "C:\\Stata18");
+  assert.equal(config.stataExecutablePath, "C:\\Stata18\\Stata18.exe");
 });
 
 test("reports macOS frameworks extracted into the application directory as managed and removable", async () => {

@@ -52,8 +52,8 @@
           "sha256": "4b6b6a54fff2e69a3dde9d21cc6301220bee3c3cb792187d11403fd795031081"
         },
         {
-          "file": "wheels/win32-x64/certifi-2026.6.17-py3-none-any.whl",
-          "sha256": "2227dcbaafe0d2f59279d1762ddddc37783ed4354594f194ffc31d20f41fc3db"
+          "file": "wheels/win32-x64/certifi-2026.7.22-py3-none-any.whl",
+          "sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
         },
         {
           "file": "wheels/win32-x64/cffi-2.1.0-cp312-cp312-win_amd64.whl",
@@ -64,8 +64,8 @@
           "sha256": "4b3dac63058cc36820b0dd072f89898604e2d39686fe05321729d00d8ac185a0"
         },
         {
-          "file": "wheels/win32-x64/click-8.4.2-py3-none-any.whl",
-          "sha256": "e6f9f66136c816745b9d65817da91d61d957fb16e02e4dcd0552553c5a197b76"
+          "file": "wheels/win32-x64/click-8.1.8-py3-none-any.whl",
+          "sha256": "63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2"
         },
         {
           "file": "wheels/win32-x64/colorama-0.4.6-py2.py3-none-any.whl",
@@ -208,8 +208,8 @@
           "sha256": "3c821cf1c209f59fb2d2d64abbf5b23b67bcb2210d663f9918dd851c6da1fcf6"
         },
         {
-          "file": "wheels/win32-x64/mistune-3.3.3-py3-none-any.whl",
-          "sha256": "99de1585e42dcbd826faa9e11a202727a5e202e4e4722a4c69ac1ff615793dd7"
+          "file": "wheels/win32-x64/mistune-3.3.4-py3-none-any.whl",
+          "sha256": "ee015381e955e370962968befe1d729ab60fafb6a715ac6751763fbce38c8d4a"
         },
         {
           "file": "wheels/win32-x64/nbclient-0.11.0-py3-none-any.whl",
@@ -336,8 +336,8 @@
           "sha256": "d5558e0c25a4cb0853cddad3d77da9891a08cb85dd9f9f91b9f8cd66e511e695"
         },
         {
-          "file": "wheels/win32-x64/stata_cli-0.5.2-py3-none-any.whl",
-          "sha256": "c5b61fc0d512373871dbca584ae52814cc114e708c9543fb9b0720a02c0a34b9"
+          "file": "wheels/win32-x64/stata_cli-0.5.2.post4-py3-none-any.whl",
+          "sha256": "ebd539b1bd08e3656816b4ee4c910be471350fea55524ff2890c9d09354c954d"
         },
         {
           "file": "wheels/win32-x64/terminado-0.18.1-py3-none-any.whl",
@@ -456,8 +456,8 @@
           "sha256": "0e94703ec9684807f20cfb5eed95c70f67f2a8f21ad620146d7b5a13677b93e5"
         },
         {
-          "file": "wheels/darwin-arm64/click-8.4.2-py3-none-any.whl",
-          "sha256": "e6f9f66136c816745b9d65817da91d61d957fb16e02e4dcd0552553c5a197b76"
+          "file": "wheels/darwin-arm64/click-8.1.8-py3-none-any.whl",
+          "sha256": "63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2"
         },
         {
           "file": "wheels/darwin-arm64/comm-0.2.3-py3-none-any.whl",
@@ -474,6 +474,10 @@
         {
           "file": "wheels/darwin-arm64/defusedxml-0.7.1-py2.py3-none-any.whl",
           "sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61"
+        },
+        {
+          "file": "wheels/darwin-arm64/exceptiongroup-1.3.1-py3-none-any.whl",
+          "sha256": "a7a39a3bd276781e98394987d3a5701d0c4edffb633bb7a5144577f82c773598"
         },
         {
           "file": "wheels/darwin-arm64/executing-2.2.1-py2.py3-none-any.whl",
@@ -502,6 +506,10 @@
         {
           "file": "wheels/darwin-arm64/idna-3.18-py3-none-any.whl",
           "sha256": "7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2"
+        },
+        {
+          "file": "wheels/darwin-arm64/importlib_metadata-9.0.0-py3-none-any.whl",
+          "sha256": "2d21d1cc5a017bd0559e36150c21c830ab1dc304dedd1b7ea85d20f45ef3edd7"
         },
         {
           "file": "wheels/darwin-arm64/ipykernel-7.3.0-py3-none-any.whl",
@@ -732,8 +740,8 @@
           "sha256": "d5558e0c25a4cb0853cddad3d77da9891a08cb85dd9f9f91b9f8cd66e511e695"
         },
         {
-          "file": "wheels/darwin-arm64/stata_cli-0.5.2-py3-none-any.whl",
-          "sha256": "c5b61fc0d512373871dbca584ae52814cc114e708c9543fb9b0720a02c0a34b9"
+          "file": "wheels/darwin-arm64/stata_cli-0.5.2.post2-py3-none-any.whl",
+          "sha256": "8ec5e711cfaee6b7369b6ced78a969045a5360a9507eee76ab5fafcc34d2d6b4"
         },
         {
           "file": "wheels/darwin-arm64/terminado-0.18.1-py3-none-any.whl",
@@ -742,6 +750,10 @@
         {
           "file": "wheels/darwin-arm64/tinycss2-1.5.1-py3-none-any.whl",
           "sha256": "3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661"
+        },
+        {
+          "file": "wheels/darwin-arm64/tomli-2.4.1-cp311-cp311-macosx_11_0_arm64.whl",
+          "sha256": "4ab97e64ccda8756376892c53a72bd1f964e519c77236368527f758fbc36a53a"
         },
         {
           "file": "wheels/darwin-arm64/tornado-6.5.7-cp39-abi3-macosx_10_9_universal2.whl",
@@ -782,6 +794,10 @@
         {
           "file": "wheels/darwin-arm64/websocket_client-1.9.0-py3-none-any.whl",
           "sha256": "af248a825037ef591efbf6ed20cc5faa03d3b47b9e5a2230a529eeee1c1fc3ef"
+        },
+        {
+          "file": "wheels/darwin-arm64/zipp-4.1.0-py3-none-any.whl",
+          "sha256": "25ad4e16390cd314347dd8f1de67a2ac538ae658ed4ab9db16029c07c188e97f"
         }
       ]
     }

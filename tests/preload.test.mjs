@@ -32,7 +32,8 @@ test("sandbox-compatible preload exposes the runtime bridge", async () => {
   await bridge.installJupyter({ channel: "bundled" });
   await bridge.checkLatest({ runtime: "r" });
   await bridge.removeManaged({ targets: ["jupyter"] });
-  await bridge.pickStataInstall();
+  await bridge.pickStataExecutable();
+  await bridge.setStataExecutable("C:\\Stata18\\Stata18.exe");
   await bridge.syncCommandPaths();
   await bridge.copyAgentPrompt();
   assert.deepEqual(invocations, [
@@ -40,7 +41,8 @@ test("sandbox-compatible preload exposes the runtime bridge", async () => {
     ["runtime:install-jupyter", { channel: "bundled" }],
     ["runtime:check-latest", { runtime: "r" }],
     ["runtime:remove-managed", { targets: ["jupyter"] }],
-    ["runtime:pick-stata-install", undefined],
+    ["runtime:pick-stata-executable", undefined],
+    ["runtime:set-stata-executable", "C:\\Stata18\\Stata18.exe"],
     ["runtime:sync-command-paths", undefined],
     ["runtime:copy-agent-prompt", undefined]
   ]);
