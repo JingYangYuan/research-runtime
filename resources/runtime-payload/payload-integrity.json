@@ -252,8 +252,8 @@
           "sha256": "360ccded2b7fce0af0ff80cc8f5942a1c5d99b0e856033acb030bfc634709e74"
         },
         {
-          "file": "wheels/win32-x64/prometheus_client-0.25.0-py3-none-any.whl",
-          "sha256": "d5aec89e349a6ec230805d0df882f3807f74fd6c1a2fa86864e3c2279059fed1"
+          "file": "wheels/win32-x64/prometheus_client-0.26.0-py3-none-any.whl",
+          "sha256": "fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6"
         },
         {
           "file": "wheels/win32-x64/prompt_toolkit-3.0.52-py3-none-any.whl",
@@ -336,8 +336,8 @@
           "sha256": "d5558e0c25a4cb0853cddad3d77da9891a08cb85dd9f9f91b9f8cd66e511e695"
         },
         {
-          "file": "wheels/win32-x64/stata_cli-0.5.2.post4-py3-none-any.whl",
-          "sha256": "ebd539b1bd08e3656816b4ee4c910be471350fea55524ff2890c9d09354c954d"
+          "file": "wheels/win32-x64/stata_cli-0.5.2.post5-py3-none-any.whl",
+          "sha256": "60eb1858e2cca81b884254f58ab1b4cc1deb3c51c5232798bd5dfde7de5a0f1e"
         },
         {
           "file": "wheels/win32-x64/terminado-0.18.1-py3-none-any.whl",

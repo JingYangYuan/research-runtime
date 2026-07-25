@@ -29,6 +29,7 @@ let spawnCalls;
 let removalCalls;
 let spawnImpl;
 let removeImpl;
+let writeFileImpl;
 let environmentStore;
 
 function fakeChild({ code = 0, stderr = "", stdout = "" } = {}) {
@@ -56,6 +57,7 @@ function installMocks() {
   removalCalls = [];
   spawnImpl = undefined;
   removeImpl = undefined;
+  writeFileImpl = undefined;
   environmentStore = {
     state: { path: "C:\\existing", stataPath: "" },
     writes: [],
@@ -86,6 +88,7 @@ function installMocks() {
     if (from.includes("R-fw.pkg")) existingPaths.add(path.posix.join(to, "Resources", "bin", "R"));
   });
   mock.method(fs, "writeFile", async (file, content) => {
+    if (writeFileImpl) return writeFileImpl(file, content);
     if (String(file).endsWith("runtime-provisioner.json.tmp")) configStore = String(content);
   });
   mock.method(fs, "rename", async (source, destination) => {
@@ -241,12 +244,38 @@ test("installs only the managed Python base before Jupyter is requested", async 
   const installer = spawnCalls.find((call) => call.command.endsWith("py-setup.exe"));
   assert.ok(installer);
   assert.ok(installer.args.includes("/quiet"));
+  assert.ok(installer.args.includes("InstallAllUsers=0"));
+  assert.ok(installer.args.includes("PrependPath=0"));
+  assert.ok(installer.args.includes("Include_launcher=0"));
+  assert.ok(installer.args.includes(`TargetDir=${managed("python")}`));
+  assert.equal(installer.args.some((arg) => arg.startsWith("TargetDir=") && arg !== `TargetDir=${managed("python")}`), false);
+  assert.equal(installer.args.some((arg) => /D:\\python/i.test(arg)), false);
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.join(" ") === "-m ensurepip --upgrade"));
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.join(" ") === "-m pip --version"));
   assert.equal(spawnCalls.some((call) => call.args.includes("venv")), false);
   assert.equal(spawnCalls.some((call) => call.args.includes("jupyterlab==4.6.2")), false);
   assert.match(configStore, /"python"/);
   assert.doesNotMatch(configStore, /"jupyter"/);
+});
+
+test("reports an unwritable managed Python target before starting the Windows installer", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  writeFileImpl = async (file) => {
+    if (String(file).includes(".runtime-provisioner-write-test-")) {
+      const error = new Error("EACCES: permission denied");
+      error.code = "EACCES";
+      throw error;
+    }
+  };
+  const { service } = makeService();
+  await assert.rejects(service.installPython(), (error) => {
+    assert.match(error.message, /managed Python directory is not writable/);
+    assert.match(error.message, /C:\\fake\\appData\\managed-runtime\\python/);
+    assert.match(error.message, /python-install\.log/);
+    return true;
+  });
+  assert.equal(spawnCalls.some((call) => call.command.endsWith("py-setup.exe")), false);
 });
 
 test("reinstalls the bundled Python base when repair is explicitly requested", async () => {
@@ -578,6 +607,7 @@ test("status distinguishes managed, local, system and legacy sources", async () 
   });
   const { service } = makeService();
   const status = await service.status();
+  assert.equal(status.platform, "win32");
   assert.equal(status.runtimes.python.source, "managed");
   assert.deepEqual(status.runtimes.python.dependents, ["jupyter", "stata"]);
   assert.equal(status.runtimes.jupyter.removable, true);
@@ -787,6 +817,7 @@ test("reports macOS frameworks extracted into the application directory as manag
   });
   const { service } = makeService({ platform: "darwin", arch: "arm64" });
   const status = await service.status();
+  assert.equal(status.platform, "darwin");
   assert.equal(status.runtimes.python.source, "managed");
   assert.equal(status.runtimes.python.scope, "managed");
   assert.equal(status.runtimes.r.source, "managed");

@@ -586,6 +586,7 @@ export class InstallerService {
     const runtime = await this.runtimeStatus({ config, manifest, localPython, localR });
     const status = {
       ...runtime,
+      platform: this.platform,
       availableVersions: manifest ? {
         python: { name: "Python", version: this.bundledPythonVersion(manifest) },
         jupyter: requirements(manifest.packages.jupyter).map(packageVersion),
@@ -847,6 +848,35 @@ $registrations | ConvertTo-Json -Compress
     if (!(await exists(this.paths.pythonBinary))) throw this.pythonInstallationFailure(installerError);
   }
 
+  async ensureWritableWindowsPythonTarget() {
+    if (this.platform !== "win32") return;
+    const target = this.paths.pythonHome;
+    const probe = path.win32.join(target, `.runtime-provisioner-write-test-${process.pid}-${Date.now()}`);
+    this.assertManagedPath(target);
+    try {
+      await fs.mkdir(target, { recursive: true });
+      await fs.writeFile(probe, "", { flag: "wx" });
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+      throw new Error(`The managed Python directory is not writable: ${target}. Check current-user directory permissions, then retry. Installer log: ${this.paths.pythonInstallerLog}.${detail}`);
+    } finally {
+      await fs.rm(probe, { force: true }).catch(() => {});
+    }
+  }
+
+  windowsPythonInstallArguments() {
+    return [
+      "/quiet",
+      "InstallAllUsers=0",
+      "PrependPath=0",
+      "Include_launcher=0",
+      "Include_pip=1",
+      `TargetDir=${this.paths.pythonHome}`,
+      "/log",
+      this.paths.pythonInstallerLog
+    ];
+  }
+
   async recordInstallation(name, record) {
     const config = await this.config();
     await this.saveConfig({
@@ -876,8 +906,10 @@ $registrations | ConvertTo-Json -Compress
         const currentPython = await exists(this.paths.pythonBinary);
         const updateRequested = current.version && current.version !== candidate.version;
         if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
+          await this.ensureWritableWindowsPythonTarget();
           this.progress("python", "installing", "Installing CPython.");
-          const installArguments = ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_pip=1", `TargetDir=${this.paths.pythonHome}`, "/log", this.paths.pythonInstallerLog];
+          this.log(`Installing managed Python in ${this.paths.pythonHome}.`);
+          const installArguments = this.windowsPythonInstallArguments();
           let installerError;
           try {
             await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });

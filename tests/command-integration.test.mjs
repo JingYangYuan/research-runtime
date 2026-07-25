@@ -10,6 +10,7 @@ import {
   mergeManagedPathEntries,
   removeManagedPathEntries
 } from "../app/command-integration.mjs";
+import { commandIntegrationCopy } from "../app/command-integration-copy.mjs";
 
 const python = "C:\\Users\\researcher\\AppData\\Roaming\\runtime-provisioner\\managed-runtime\\python";
 const jupyter = "C:\\Users\\researcher\\AppData\\Roaming\\runtime-provisioner\\managed-runtime\\jupyter-env\\Scripts";
@@ -26,6 +27,19 @@ test("merges managed commands at the front without duplicating or removing unrel
 test("removes only selected managed PATH entries", () => {
   const existing = `${python};${jupyter};C:\\Other;${stata};${r}`;
   assert.equal(removeManagedPathEntries(existing, [jupyter, stata]), `${python};C:\\Other;${r}`);
+});
+
+test("uses platform-specific command integration copy", () => {
+  const windows = commandIntegrationCopy("win32");
+  const mac = commandIntegrationCopy("darwin");
+  assert.match(windows.dialogPreserve, /当前 Windows 用户的 PATH/);
+  assert.doesNotMatch(windows.dialogPreserve, /zsh\/bash/);
+  assert.match(windows.sync, /当前用户 PATH/);
+  assert.equal(windows.dialogConfirm, "同步 PATH");
+  assert.match(mac.dialogPreserve, /当前 macOS 用户的 zsh\/bash 启动文件/);
+  assert.doesNotMatch(mac.dialogPreserve, /Windows 用户/);
+  assert.match(mac.sync, /shell 启动文件/);
+  assert.equal(mac.dialogConfirm, "同步 shell 启动文件");
 });
 
 test("agent context includes commands and the selected Stata executable", () => {
