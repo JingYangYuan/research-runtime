@@ -40,7 +40,9 @@ async function download(url, destination) {
 
 const urls = {
   pythonWindows: process.env.PYTHON_WIN_URL || "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
-  pythonMac: process.env.PYTHON_MAC_URL || "https://www.python.org/ftp/python/3.11.15/python-3.11.15-macos11.pkg",
+  // Python 3.11.15 ships source archives only.  3.11.9 is the newest 3.11
+  // maintenance release that Python.org provides as a signed macOS installer.
+  pythonMac: process.env.PYTHON_MAC_URL || "https://www.python.org/ftp/python/3.11.9/python-3.11.9-macos11.pkg",
   rWindows: process.env.R_WIN_URL || "https://cran.r-project.org/bin/windows/base/old/4.5.3/R-4.5.3-win.exe",
   rMacArm64: process.env.R_MAC_ARM64_URL || "https://cran.r-project.org/bin/macosx/big-sur-arm64/base/R-4.5.3-arm64.pkg",
   rMacX64: process.env.R_MAC_X64_URL || "https://cran.r-project.org/bin/macosx/big-sur-x86_64/base/R-4.5.3-x86_64.pkg"

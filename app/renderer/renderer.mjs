@@ -1,3 +1,5 @@
+import { commandIntegrationCopy } from "../command-integration-copy.mjs";
+
 const api = window.runtimeProvisioner;
 const channels = { python: "bundled", jupyter: "bundled", r: "bundled" };
 const runtimeNames = { python: "Python", jupyter: "Jupyter", r: "R", stata: "Stata CLI" };
@@ -14,6 +16,8 @@ const elements = {
   commandIntegrationPaths: document.querySelector("#command-integration-paths"),
   agentContextFile: document.querySelector("#agent-context-file"),
   syncCommandPaths: document.querySelector("#sync-command-paths"),
+  pathSyncDialogTitle: document.querySelector("#path-sync-dialog-title"),
+  pathSyncDialogPreserve: document.querySelector("#path-sync-dialog-preserve"),
   copyAgentPrompt: document.querySelector("#copy-agent-prompt"),
   openAgentPrompt: document.querySelector("#open-agent-prompt"),
   stataSettings: document.querySelector("#stata-settings"),
@@ -178,14 +182,15 @@ function renderInventory(status) {
   elements.inventory.textContent = `已识别 ${ready} 个环境 · 受管 ${managed} · 保留 ${local}`;
 }
 
-function renderCommandIntegration(integration) {
+function renderCommandIntegration(integration, platform) {
   elements.commandIntegration.hidden = !integration?.supported;
   if (!integration?.supported) return;
+  const copy = commandIntegrationCopy(platform);
   elements.commandIntegrationStatus.textContent = integration.error
-    ? `无法读取当前用户 PATH：${integration.error}`
+    ? `${copy.readError}：${integration.error}`
     : integration.isSynced
-    ? "已同步到当前用户 PATH"
-    : integration.paths.length ? "尚未同步到当前用户 PATH" : "安装受管运行时后即可同步";
+    ? copy.synced
+    : integration.paths.length ? copy.needsSync : "安装受管运行时后即可同步";
   elements.commandIntegrationPaths.replaceChildren(...integration.paths.map((entry) => {
     const item = document.createElement("li");
     const label = document.createElement("strong");
@@ -197,7 +202,10 @@ function renderCommandIntegration(integration) {
   }));
   elements.agentContextFile.textContent = integration.contextFile;
   elements.syncCommandPaths.disabled = integration.paths.length === 0;
-  elements.syncCommandPaths.textContent = integration.isSynced ? "重新同步当前用户 PATH" : "同步到当前用户 PATH";
+  elements.syncCommandPaths.textContent = integration.isSynced ? copy.resync : copy.sync;
+  elements.pathSyncDialogTitle.textContent = copy.dialogTitle;
+  elements.confirmPathSync.textContent = copy.dialogConfirm;
+  elements.pathSyncDialogPreserve.textContent = copy.dialogPreserve;
 }
 
 function offerPathSync(status) {
@@ -212,7 +220,7 @@ async function refresh() {
   renderInventory(status);
   elements.stataExecutable.value = status.stataExecutablePath;
   elements.legacy.hidden = !status.legacy.present;
-  renderCommandIntegration(status.commandIntegration);
+  renderCommandIntegration(status.commandIntegration, status.platform);
   for (const runtime of ["python", "jupyter", "r", "stata"]) setProgress(runtime, installHint(runtime));
 }
 

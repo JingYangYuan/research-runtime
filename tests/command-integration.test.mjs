@@ -10,6 +10,7 @@ import {
   mergeManagedPathEntries,
   removeManagedPathEntries
 } from "../app/command-integration.mjs";
+import { commandIntegrationCopy } from "../app/command-integration-copy.mjs";
 
 const python = "C:\\Users\\researcher\\AppData\\Roaming\\runtime-provisioner\\managed-runtime\\python";
 const jupyter = "C:\\Users\\researcher\\AppData\\Roaming\\runtime-provisioner\\managed-runtime\\jupyter-env\\Scripts";
@@ -28,7 +29,20 @@ test("removes only selected managed PATH entries", () => {
   assert.equal(removeManagedPathEntries(existing, [jupyter, stata]), `${python};C:\\Other;${r}`);
 });
 
-test("agent context includes commands and the selected Stata executable but never license information", () => {
+test("uses platform-specific command integration copy", () => {
+  const windows = commandIntegrationCopy("win32");
+  const mac = commandIntegrationCopy("darwin");
+  assert.match(windows.dialogPreserve, /当前 Windows 用户的 PATH/);
+  assert.doesNotMatch(windows.dialogPreserve, /zsh\/bash/);
+  assert.match(windows.sync, /当前用户 PATH/);
+  assert.equal(windows.dialogConfirm, "同步 PATH");
+  assert.match(mac.dialogPreserve, /当前 macOS 用户的 zsh\/bash 启动文件/);
+  assert.doesNotMatch(mac.dialogPreserve, /Windows 用户/);
+  assert.match(mac.sync, /shell 启动文件/);
+  assert.equal(mac.dialogConfirm, "同步 shell 启动文件");
+});
+
+test("agent context includes commands and the selected Stata executable", () => {
   const license = "E:\\Stata18\\STATA.LIC";
   const context = createAgentRuntimeContext({
     paths: [
@@ -58,8 +72,27 @@ test("agent context includes commands and the selected Stata executable but neve
   assert.match(context, /graph export/);
   assert.match(context, /换行分隔/);
   assert.doesNotMatch(context, new RegExp(license.replace(/\\/g, "\\\\")));
-  assert.match(context, /不请求、读取、复制或披露任何 Stata 许可证信息/);
-  assert.match(context, /不执行 Stata 激活或许可证变更/);
+  assert.doesNotMatch(context, /不请求、读取、复制或披露任何 Stata 许可证信息/);
+  assert.doesNotMatch(context, /不执行 Stata 激活或许可证变更/);
+});
+
+test("macOS agent context uses only macOS runtime paths", () => {
+  const context = createAgentRuntimeContext({
+    paths: [
+      { label: "Python", path: "/managed/python", commands: ["python"] },
+      { label: "Stata CLI", path: "/managed/stata-cli-env/bin", commands: ["stata-cli"] }
+    ],
+    runtimes: { stata: { source: "managed" } },
+    stataExecutablePath: "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp",
+    contextFile: "/managed/AI_AGENT_RUNTIME_CONTEXT.md",
+    platform: "darwin"
+  });
+  assert.match(context, /\/managed\/python\/python/);
+  assert.match(context, /\/managed\/stata-cli-env\/bin\/stata-cli/);
+  assert.match(context, /--stata-path "\/Applications\/Stata\/StataMP\.app\/Contents\/MacOS\/stata-mp" --json run/);
+  assert.doesNotMatch(context, /\.exe/);
+  assert.doesNotMatch(context, /不请求、读取、复制或披露任何 Stata 许可证信息/);
+  assert.doesNotMatch(context, /不执行 Stata 激活或许可证变更/);
 });
 
 test("macOS shell integration preserves existing startup files and expands PATH", async () => {

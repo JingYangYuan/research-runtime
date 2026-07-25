@@ -20,7 +20,7 @@ const manifest = {
     "darwin-x64": "wheels/darwin-x64",
     "darwin-arm64": "wheels/darwin-arm64"
   },
-  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post4" }
+  packages: { jupyter: ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"], stataCli: "stata-cli==0.5.2.post5" }
 };
 
 let existingPaths;
@@ -29,6 +29,7 @@ let spawnCalls;
 let removalCalls;
 let spawnImpl;
 let removeImpl;
+let writeFileImpl;
 let environmentStore;
 
 function fakeChild({ code = 0, stderr = "", stdout = "" } = {}) {
@@ -56,6 +57,7 @@ function installMocks() {
   removalCalls = [];
   spawnImpl = undefined;
   removeImpl = undefined;
+  writeFileImpl = undefined;
   environmentStore = {
     state: { path: "C:\\existing", stataPath: "" },
     writes: [],
@@ -86,6 +88,7 @@ function installMocks() {
     if (from.includes("R-fw.pkg")) existingPaths.add(path.posix.join(to, "Resources", "bin", "R"));
   });
   mock.method(fs, "writeFile", async (file, content) => {
+    if (writeFileImpl) return writeFileImpl(file, content);
     if (String(file).endsWith("runtime-provisioner.json.tmp")) configStore = String(content);
   });
   mock.method(fs, "rename", async (source, destination) => {
@@ -241,12 +244,38 @@ test("installs only the managed Python base before Jupyter is requested", async 
   const installer = spawnCalls.find((call) => call.command.endsWith("py-setup.exe"));
   assert.ok(installer);
   assert.ok(installer.args.includes("/quiet"));
+  assert.ok(installer.args.includes("InstallAllUsers=0"));
+  assert.ok(installer.args.includes("PrependPath=0"));
+  assert.ok(installer.args.includes("Include_launcher=0"));
+  assert.ok(installer.args.includes(`TargetDir=${managed("python")}`));
+  assert.equal(installer.args.some((arg) => arg.startsWith("TargetDir=") && arg !== `TargetDir=${managed("python")}`), false);
+  assert.equal(installer.args.some((arg) => /D:\\python/i.test(arg)), false);
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.join(" ") === "-m ensurepip --upgrade"));
   assert.ok(spawnCalls.some((call) => call.command === managedPython() && call.args.join(" ") === "-m pip --version"));
   assert.equal(spawnCalls.some((call) => call.args.includes("venv")), false);
   assert.equal(spawnCalls.some((call) => call.args.includes("jupyterlab==4.6.2")), false);
   assert.match(configStore, /"python"/);
   assert.doesNotMatch(configStore, /"jupyter"/);
+});
+
+test("reports an unwritable managed Python target before starting the Windows installer", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  writeFileImpl = async (file) => {
+    if (String(file).includes(".runtime-provisioner-write-test-")) {
+      const error = new Error("EACCES: permission denied");
+      error.code = "EACCES";
+      throw error;
+    }
+  };
+  const { service } = makeService();
+  await assert.rejects(service.installPython(), (error) => {
+    assert.match(error.message, /managed Python directory is not writable/);
+    assert.match(error.message, /C:\\fake\\appData\\managed-runtime\\python/);
+    assert.match(error.message, /python-install\.log/);
+    return true;
+  });
+  assert.equal(spawnCalls.some((call) => call.command.endsWith("py-setup.exe")), false);
 });
 
 test("reinstalls the bundled Python base when repair is explicitly requested", async () => {
@@ -259,7 +288,7 @@ test("reinstalls the bundled Python base when repair is explicitly requested", a
   assert.ok(spawnCalls.some((call) => call.command.endsWith("py-setup.exe")));
 });
 
-test("repairs a managed Python registration after installer error 1603 without uninstalling it", async () => {
+test("repairs a managed Python registration after installer error 1603 even when an external Python has the same version", async () => {
   installMocks();
   existingPaths.add(payload("python", "py-setup.exe"));
   spawnImpl = (record) => {
@@ -271,7 +300,10 @@ test("repairs a managed Python registration after installer error 1603 without u
       return fakeChild({ code: 1603 });
     }
     if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
-      return fakeChild({ stdout: JSON.stringify([{ scope: "HKCU", path: managed("python") }]) });
+      return fakeChild({ stdout: JSON.stringify([
+        { scope: "HKCU", path: managed("python") },
+        { scope: "HKLM", path: "E:\\ProgramFiles\\Anaconda" }
+      ]) });
     }
     return fakeChild();
   };
@@ -282,6 +314,30 @@ test("repairs a managed Python registration after installer error 1603 without u
   assert.equal(installerCalls.filter((call) => call.args.includes("/repair")).length, 1);
   assert.equal(installerCalls.filter((call) => call.args.includes("/uninstall")).length, 0);
   assert.ok(logs.some((line) => line.includes("stale registration")));
+  assert.equal(existingPaths.has(managedPython()), true);
+});
+
+test("repairs a missing managed Python when the installed bundle returns success and an external registration exists", async () => {
+  installMocks();
+  existingPaths.add(payload("python", "py-setup.exe"));
+  spawnImpl = (record) => {
+    if (record.command.endsWith("py-setup.exe")) {
+      if (record.args.includes("/repair")) existingPaths.add(managedPython());
+      return fakeChild();
+    }
+    if (record.command === "powershell.exe" && record.args.at(-1).includes("PythonCore\\3.12\\InstallPath")) {
+      return fakeChild({ stdout: JSON.stringify([
+        { scope: "HKCU", path: managed("python") },
+        { scope: "HKLM", path: "E:\\ProgramFiles\\Anaconda" }
+      ]) });
+    }
+    return fakeChild();
+  };
+  const { service } = makeService();
+  await service.installPython();
+  const installerCalls = spawnCalls.filter((call) => call.command.endsWith("py-setup.exe"));
+  assert.equal(installerCalls.length, 2);
+  assert.ok(installerCalls.at(-1).args.includes("/repair"));
   assert.equal(existingPaths.has(managedPython()), true);
 });
 
@@ -418,7 +474,7 @@ test("installs stata-cli in its own environment without creating a Jupyter envir
   configStore = JSON.stringify({ schemaVersion: 4, stataExecutablePath: "C:\\Stata18\\Stata18.exe", installations: {} });
   spawnImpl = (record) => {
     if (record.command === managedPython() && record.args[1] === "venv") existingPaths.add(stataPython());
-    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post4")) existingPaths.add(stataBinary());
+    if (record.command === stataPython() && record.args.includes("stata-cli==0.5.2.post5")) existingPaths.add(stataBinary());
     return fakeChild();
   };
   const { service } = makeService();
@@ -458,6 +514,15 @@ test("stores only an absolute Stata executable path", async () => {
   await assert.rejects(service.setStataExecutable("C:\\Stata18"), /Stata \.exe file/);
 });
 
+test("normalizes a selected macOS Stata app bundle to its console executable", async () => {
+  installMocks();
+  existingPaths.add("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+  const { service } = makeService({ platform: "darwin", arch: "arm64" });
+  const status = await service.setStataExecutable("/Applications/Stata/StataMP.app");
+  assert.equal(status.stataExecutablePath, "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+  assert.equal(JSON.parse(configStore).stataExecutablePath, "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp");
+});
+
 test("macOS Stata CLI reuses the shared managed Python and removes the obsolete dedicated runtime", async () => {
   installMocks();
   existingPaths.add(macPayload("python", "py-setup.pkg"));
@@ -474,7 +539,7 @@ test("macOS Stata CLI reuses the shared managed Python and removes the obsolete 
       if (record.command === "/fake/appData/managed-runtime/python/Python.framework/Versions/Current/bin/python3" && record.args[1] === "venv") {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/python");
       }
-      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post4")) {
+      if (record.command === "/fake/appData/managed-runtime/stata-cli-env/bin/python" && record.args.includes("stata-cli==0.5.2.post5")) {
         existingPaths.add("/fake/appData/managed-runtime/stata-cli-env/bin/stata-cli");
       }
       return fakeChild();
@@ -542,6 +607,7 @@ test("status distinguishes managed, local, system and legacy sources", async () 
   });
   const { service } = makeService();
   const status = await service.status();
+  assert.equal(status.platform, "win32");
   assert.equal(status.runtimes.python.source, "managed");
   assert.deepEqual(status.runtimes.python.dependents, ["jupyter", "stata"]);
   assert.equal(status.runtimes.jupyter.removable, true);
@@ -751,6 +817,7 @@ test("reports macOS frameworks extracted into the application directory as manag
   });
   const { service } = makeService({ platform: "darwin", arch: "arm64" });
   const status = await service.status();
+  assert.equal(status.platform, "darwin");
   assert.equal(status.runtimes.python.source, "managed");
   assert.equal(status.runtimes.python.scope, "managed");
   assert.equal(status.runtimes.r.source, "managed");

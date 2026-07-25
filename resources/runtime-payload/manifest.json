@@ -3,8 +3,8 @@
   "python": {
     "version": "3.12.10",
     "windowsInstaller": "python/python-3.12.10-amd64.exe",
-    "macVersion": "3.11.15",
-    "macInstaller": "python/python-3.11.15-macos11.pkg"
+    "macVersion": "3.11.9",
+    "macInstaller": "python/python-3.11.9-macos11.pkg"
   },
   "r": {
     "version": "4.5.3",
@@ -19,6 +19,6 @@
   },
   "packages": {
     "jupyter": ["jupyterlab==4.6.2", "notebook==7.6.0", "ipykernel==7.3.0"],
-    "stataCli": "stata-cli==0.5.2.post4"
+    "stataCli": "stata-cli==0.5.2.post5"
   }
 }

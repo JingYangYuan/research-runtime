@@ -123,14 +123,14 @@
             <p class="section-label">COMMAND-LINE INTEGRATION</p>
             <h2 id="command-integration-heading">命令行与 AI Agent</h2>
           </div>
-          <p id="command-integration-status">正在检查当前用户 PATH…</p>
+          <p id="command-integration-status">正在检查命令行集成…</p>
         </div>
         <div class="integration-card">
           <p>同步后，新打开的终端会优先识别本应用受管的命令。不会修改系统 PATH 或许可证文件。</p>
           <ul id="command-integration-paths" class="integration-paths"></ul>
           <p class="context-file">AI Agent 记忆导入提示词：<code id="agent-context-file"></code></p>
           <div class="runtime-actions">
-            <button class="button primary" id="sync-command-paths">同步到当前用户 PATH</button>
+            <button class="button primary" id="sync-command-paths">同步命令行设置</button>
             <button class="button quiet" id="copy-agent-prompt">复制 AI Agent 记忆提示词</button>
             <button class="button quiet" id="open-agent-prompt">打开记忆提示词文件</button>
           </div>
@@ -176,12 +176,12 @@
       <dialog id="path-sync-dialog" aria-labelledby="path-sync-dialog-title" aria-describedby="path-sync-dialog-copy">
         <form method="dialog" class="dialog-content">
           <p class="section-label">COMMAND-LINE INTEGRATION</p>
-          <h2 id="path-sync-dialog-title">同步新命令到 PATH？</h2>
+          <h2 id="path-sync-dialog-title">同步新命令？</h2>
           <p id="path-sync-dialog-copy">安装已完成。同步后，新打开的终端将优先使用本应用受管的命令。</p>
-          <p class="dialog-preserve">仅修改当前 macOS 用户的 zsh/bash 启动文件；不会修改系统 PATH 或许可证文件。</p>
+          <p class="dialog-preserve" id="path-sync-dialog-preserve">仅修改当前用户的命令行设置；不会修改系统 PATH 或许可证文件。</p>
           <div class="dialog-actions">
             <button class="button quiet" value="cancel">暂不处理</button>
-            <button class="button primary" id="confirm-path-sync" value="default">同步 PATH</button>
+            <button class="button primary" id="confirm-path-sync" value="default">同步命令行设置</button>
           </div>
         </form>
       </dialog>

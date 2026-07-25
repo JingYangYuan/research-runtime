@@ -234,6 +234,13 @@ export class InstallerService {
     return targetPath.join(...segments);
   }
 
+  normalizeStataExecutablePath(executablePath) {
+    if (this.platform !== "darwin" || path.posix.extname(executablePath).toLowerCase() !== ".app") return executablePath;
+    const appName = path.posix.basename(executablePath, ".app").toLowerCase();
+    const edition = appName.includes("mp") ? "mp" : appName.includes("se") ? "se" : appName.includes("be") ? "be" : "";
+    return path.posix.join(executablePath, "Contents", "MacOS", edition ? `stata-${edition}` : "stata");
+  }
+
   async manifest() {
     return JSON.parse(await fs.readFile(this.platformPath(this.payloadRoot(), "manifest.json"), "utf8"));
   }
@@ -249,7 +256,7 @@ export class InstallerService {
       return {
         ...config,
         schemaVersion: 4,
-        stataExecutablePath: typeof config.stataExecutablePath === "string" ? config.stataExecutablePath : "",
+        stataExecutablePath: typeof config.stataExecutablePath === "string" ? this.normalizeStataExecutablePath(config.stataExecutablePath) : "",
         installations: config.installations || {}
       };
     } catch {
@@ -579,6 +586,7 @@ export class InstallerService {
     const runtime = await this.runtimeStatus({ config, manifest, localPython, localR });
     const status = {
       ...runtime,
+      platform: this.platform,
       availableVersions: manifest ? {
         python: { name: "Python", version: this.bundledPythonVersion(manifest) },
         jupyter: requirements(manifest.packages.jupyter).map(packageVersion),
@@ -799,12 +807,8 @@ $registrations | ConvertTo-Json -Compress
     }
 
     const registrations = await this.windowsPythonRegistrations(candidate.version);
-    const foreignRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) !== normalizeWindowsPath(this.paths.pythonHome));
-    if (foreignRegistration) {
-      throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${foreignRegistration.path}, ${foreignRegistration.scope}). 科研运行时 will not modify that Python installation. Check ${this.paths.pythonInstallerLog}, repair or remove the stale registration, then try again.`);
-    }
-
-    if (registrations.length) {
+    const managedRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) === normalizeWindowsPath(this.paths.pythonHome));
+    if (managedRegistration) {
       this.log("Detected a stale registration for the missing managed Python. Repairing the registered managed instance instead of uninstalling it.");
       this.progress("python", "repairing", "Repairing the missing managed Python files.");
       try {
@@ -817,6 +821,10 @@ $registrations | ConvertTo-Json -Compress
         throw this.pythonInstallationFailure(error);
       }
     } else {
+      const foreignRegistration = registrations.find((entry) => normalizeWindowsPath(entry.path) !== normalizeWindowsPath(this.paths.pythonHome));
+      if (foreignRegistration) {
+        throw new Error(`Python ${pythonMinorVersion(candidate.version)} is registered at a different location (${foreignRegistration.path}, ${foreignRegistration.scope}). 科研运行时 will not modify that Python installation. Check ${this.paths.pythonInstallerLog}, repair or remove the stale registration, then try again.`);
+      }
       if (await exists(this.paths.pythonHome)) {
         this.log("Removing the incomplete managed Python directory before retrying the installer.");
         this.assertManagedPath(this.paths.pythonHome);
@@ -838,6 +846,35 @@ $registrations | ConvertTo-Json -Compress
     }
 
     if (!(await exists(this.paths.pythonBinary))) throw this.pythonInstallationFailure(installerError);
+  }
+
+  async ensureWritableWindowsPythonTarget() {
+    if (this.platform !== "win32") return;
+    const target = this.paths.pythonHome;
+    const probe = path.win32.join(target, `.runtime-provisioner-write-test-${process.pid}-${Date.now()}`);
+    this.assertManagedPath(target);
+    try {
+      await fs.mkdir(target, { recursive: true });
+      await fs.writeFile(probe, "", { flag: "wx" });
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+      throw new Error(`The managed Python directory is not writable: ${target}. Check current-user directory permissions, then retry. Installer log: ${this.paths.pythonInstallerLog}.${detail}`);
+    } finally {
+      await fs.rm(probe, { force: true }).catch(() => {});
+    }
+  }
+
+  windowsPythonInstallArguments() {
+    return [
+      "/quiet",
+      "InstallAllUsers=0",
+      "PrependPath=0",
+      "Include_launcher=0",
+      "Include_pip=1",
+      `TargetDir=${this.paths.pythonHome}`,
+      "/log",
+      this.paths.pythonInstallerLog
+    ];
   }
 
   async recordInstallation(name, record) {
@@ -869,8 +906,10 @@ $registrations | ConvertTo-Json -Compress
         const currentPython = await exists(this.paths.pythonBinary);
         const updateRequested = current.version && current.version !== candidate.version;
         if (!currentPython || updateRequested || repair || !current.version || (channel === "latest" && !current.version)) {
+          await this.ensureWritableWindowsPythonTarget();
           this.progress("python", "installing", "Installing CPython.");
-          const installArguments = ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_pip=1", `TargetDir=${this.paths.pythonHome}`, "/log", this.paths.pythonInstallerLog];
+          this.log(`Installing managed Python in ${this.paths.pythonHome}.`);
+          const installArguments = this.windowsPythonInstallArguments();
           let installerError;
           try {
             await run(candidate.installer, installArguments, { onLog: (message) => this.log(message) });
@@ -1079,8 +1118,9 @@ $registrations | ConvertTo-Json -Compress
     if (this.platform === "win32" && path.win32.extname(executablePath).toLowerCase() !== ".exe") {
       throw new Error("Select the Stata .exe file, such as Stata18.exe.");
     }
-    await requireFile(executablePath, "selected Stata executable");
-    await this.saveConfig({ stataExecutablePath: executablePath });
+    const resolvedExecutable = this.normalizeStataExecutablePath(executablePath);
+    await requireFile(resolvedExecutable, "selected Stata executable");
+    await this.saveConfig({ stataExecutablePath: resolvedExecutable });
     return this.status();
   }
 
