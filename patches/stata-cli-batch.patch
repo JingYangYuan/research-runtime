@@ -1,8 +1,5 @@
-# Runtime installer patch for ashuiGordon/stata-cli 1d95c460b07a597d4fe849781c7ba8fe0a9c78c6
-# Apply from the upstream repository root: git apply --whitespace=nowarn stata-cli-batch.patch
-
 diff --git a/pyproject.toml b/pyproject.toml
-index 6feadfc..d3c8f6e 100644
+index 6feadfc..9407605 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -1,14 +1,14 @@
@@ -10,7 +7,7 @@ index 6feadfc..d3c8f6e 100644
  name = "stata-cli"
 -version = "0.5.2"
 -description = "Command-line interface for running Stata commands via PyStata"
-+version = "0.5.2.post5"
++version = "0.5.2.post6"
 +description = "Command-line interface for running Stata commands via Stata batch mode"
  readme = "README.md"
  requires-python = ">=3.9"
@@ -23,10 +20,9 @@ index 6feadfc..d3c8f6e 100644
  ]
  
  [project.optional-dependencies]
-
-diff --git a/vendor/stata-cli/setup.py b/setup.py
+diff --git a/setup.py b/setup.py
 new file mode 100644
-index 0000000..044c4c8
+index 0000000..0a19b79
 --- /dev/null
 +++ b/setup.py
 @@ -0,0 +1,15 @@
@@ -35,7 +31,7 @@ index 0000000..044c4c8
 +
 +setup(
 +    name="stata-cli",
-+    version="0.5.2.post5",
++    version="0.5.2.post6",
 +    description="Command-line interface for running Stata commands via Stata batch mode",
 +    package_dir={"": "src"},
 +    packages=find_packages("src"),
@@ -45,17 +41,15 @@ index 0000000..044c4c8
 +    entry_points={"console_scripts": ["stata-cli=stata_cli.main:cli"]},
 +    python_requires=">=3.9",
 +)
-
 diff --git a/src/stata_cli/__init__.py b/src/stata_cli/__init__.py
-index 7225152..c77b471 100644
+index 7225152..f64961b 100644
 --- a/src/stata_cli/__init__.py
 +++ b/src/stata_cli/__init__.py
 @@ -1 +1 @@
 -__version__ = "0.5.2"
-+__version__ = "0.5.2.post5"
-
++__version__ = "0.5.2.post6"
 diff --git a/src/stata_cli/daemon.py b/src/stata_cli/daemon.py
-index ae755b7..e21e945 100644
+index ae755b7..f8ac0e4 100644
 --- a/src/stata_cli/daemon.py
 +++ b/src/stata_cli/daemon.py
 @@ -1,4 +1,4 @@
@@ -64,7 +58,66 @@ index ae755b7..e21e945 100644
  
  Server: long-running background process with a StataEngine.
  Client: thin JSON-over-socket connector used by CLI commands.
-@@ -79,7 +79,7 @@ class DaemonServer:
+@@ -17,6 +17,8 @@ import time
+ from pathlib import Path
+ from typing import Any, Dict, Optional
+ 
++from .utils import validate_session_name
++
+ _STATE_DIR = os.path.join(os.path.expanduser("~"), ".stata-cli")
+ _IS_WINDOWS = platform.system() == "Windows"
+ _DEFAULT_PORT = 4718
+@@ -24,11 +26,38 @@ _IDLE_TIMEOUT = 3600  # 1 hour
+ 
+ 
+ def _pid_file(session: str = "default") -> str:
+-    return os.path.join(_STATE_DIR, f"daemon-{session}.pid")
++    return os.path.join(_STATE_DIR, f"daemon-{validate_session_name(session)}.pid")
+ 
+ 
+ def _sock_file(session: str = "default") -> str:
+-    return os.path.join(_STATE_DIR, f"daemon-{session}.sock")
++    return os.path.join(_STATE_DIR, f"daemon-{validate_session_name(session)}.sock")
++
++
++def _process_is_running(pid: int) -> bool:
++    """Check process liveness without sending Windows a terminating signal."""
++    if pid <= 0:
++        return False
++    if _IS_WINDOWS:
++        import ctypes
++
++        process_query_limited_information = 0x1000
++        still_active = 259
++        kernel32 = ctypes.windll.kernel32
++        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
++        if not handle:
++            return False
++        try:
++            exit_code = ctypes.c_ulong()
++            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
++                return False
++            return exit_code.value == still_active
++        finally:
++            kernel32.CloseHandle(handle)
++    try:
++        os.kill(pid, 0)
++        return True
++    except OSError:
++        return False
+ 
+ 
+ # ── wire protocol: 4-byte big-endian length prefix + JSON ────────────────
+@@ -69,7 +98,7 @@ class DaemonServer:
+         self.edition = edition
+         self.graphs_dir = graphs_dir
+         self.idle_timeout = idle_timeout
+-        self.session = session
++        self.session = validate_session_name(session)
+         self._engine = None
+         self._running = False
+         self._start_time = time.time()
+@@ -79,7 +108,7 @@ class DaemonServer:
          """Start listening and processing commands."""
          from .engine import StataEngine
  
@@ -73,21 +126,152 @@ index ae755b7..e21e945 100644
          self._engine._ensure_initialized()
  
          os.makedirs(_STATE_DIR, exist_ok=True)
-
+@@ -97,10 +126,11 @@ class DaemonServer:
+ 
+         try:
+             while self._running:
+-                events = sel.select(timeout=30.0)
++                remaining = self.idle_timeout - (time.time() - self._last_activity)
++                if self.idle_timeout > 0 and remaining <= 0:
++                    break
++                events = sel.select(timeout=min(1.0, remaining) if self.idle_timeout > 0 else 1.0)
+                 if not events:
+-                    if self.idle_timeout > 0 and (time.time() - self._last_activity) > self.idle_timeout:
+-                        break
+                     continue
+                 for key, _ in events:
+                     conn, _ = sock.accept()
+@@ -122,8 +152,7 @@ class DaemonServer:
+         if _IS_WINDOWS:
+             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+-            port = self._find_free_port()
+-            sock.bind(("127.0.0.1", port))
++            sock.bind(("127.0.0.1", 0))
+         else:
+             sock_path = _sock_file(self.session)
+             if os.path.exists(sock_path):
+@@ -134,19 +163,6 @@ class DaemonServer:
+         sock.setblocking(False)
+         return sock
+ 
+-    @staticmethod
+-    def _find_free_port() -> int:
+-        for port in range(_DEFAULT_PORT, _DEFAULT_PORT + 200):
+-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+-            try:
+-                s.bind(("127.0.0.1", port))
+-                s.close()
+-                return port
+-            except OSError:
+-                s.close()
+-                continue
+-        raise RuntimeError("No free port found")
+-
+     def _handle_connection(self, conn: socket.socket) -> None:
+         conn.settimeout(600.0)
+         msg = _recv_msg(conn)
+@@ -175,11 +191,12 @@ class DaemonServer:
+             data = self._engine.get_data(
+                 if_condition=payload.get("if_condition"),
+                 max_rows=payload.get("max_rows", 10000),
++                timeout=payload.get("timeout", 600.0),
+             )
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "help":
+-            result = self._engine.help(payload.get("topic", ""))
++            result = self._engine.help(payload.get("topic", ""), timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, self._result_to_dict(result))
+ 
+         elif cmd_type == "stop":
+@@ -187,34 +204,35 @@ class DaemonServer:
+             _send_msg(conn, {"status": "ok" if ok else "no_op"})
+ 
+         elif cmd_type == "get_return":
+-            data = self._engine.get_return(rtype=payload.get("rtype", "r"))
++            data = self._engine.get_return(rtype=payload.get("rtype", "r"), timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "get_vars":
+-            data = self._engine.get_vars()
++            data = self._engine.get_vars(timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "get_matrix":
+-            data = self._engine.get_matrix(payload.get("name", ""))
++            data = self._engine.get_matrix(payload.get("name", ""), timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "get_labels":
+             data = self._engine.get_labels(
+                 name=payload.get("name"),
+                 var=payload.get("var"),
++                timeout=payload.get("timeout", 600.0),
+             )
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "get_macro":
+-            data = self._engine.get_macro(payload.get("name", ""))
++            data = self._engine.get_macro(payload.get("name", ""), timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "set_macro":
+-            data = self._engine.set_macro(payload.get("name", ""), payload.get("value", ""))
++            data = self._engine.set_macro(payload.get("name", ""), payload.get("value", ""), timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "get_frames":
+-            data = self._engine.get_frames()
++            data = self._engine.get_frames(timeout=payload.get("timeout", 600.0))
+             _send_msg(conn, data)
+ 
+         elif cmd_type == "status":
+@@ -276,7 +294,7 @@ class DaemonClient:
+     """Connects to a running daemon over the Unix socket / TCP port."""
+ 
+     def __init__(self, session: str = "default") -> None:
+-        self.session = session
++        self.session = validate_session_name(session)
+         self._sock: Optional[socket.socket] = None
+ 
+     def is_running(self) -> bool:
+@@ -287,8 +305,7 @@ class DaemonClient:
+             with open(pid_path) as fh:
+                 info = json.load(fh)
+             pid = info["pid"]
+-            os.kill(pid, 0)
+-            return True
++            return _process_is_running(pid)
+         except (OSError, KeyError, json.JSONDecodeError):
+             return False
+ 
+@@ -340,6 +357,7 @@ def start_daemon(stata_path: str, edition: str = "mp",
+                  graphs_dir: Optional[str] = None, idle_timeout: float = _IDLE_TIMEOUT,
+                  session: str = "default") -> bool:
+     """Launch daemon as a detached background process. Returns True on success."""
++    session = validate_session_name(session)
+     client = DaemonClient(session)
+     if client.is_running():
+         return True
+@@ -378,6 +396,7 @@ def start_daemon(stata_path: str, edition: str = "mp",
+ 
+ def stop_daemon(session: str = "default") -> bool:
+     """Ask the daemon to shut down gracefully."""
++    session = validate_session_name(session)
+     client = DaemonClient(session)
+     if not client.is_running():
+         return True
 diff --git a/src/stata_cli/engine.py b/src/stata_cli/engine.py
-index 87908bb..0371c70 100644
+index 87908bb..3c11c56 100644
 --- a/src/stata_cli/engine.py
 +++ b/src/stata_cli/engine.py
-@@ -1,30 +1,26 @@
+@@ -1,30 +1,23 @@
 -"""Stata execution engine wrapping PyStata."""
-+"""Batch-mode Stata engine.
++"""Native Stata batch-mode execution with transactional disk-backed state."""
++from __future__ import annotations
  
 -import io
-+This is the runtime-provisioner patch for stata-cli 0.5.2. Every execution is
-+performed by the licensed Stata executable using ``do <temporary-file>``.
-+"""
-+from __future__ import annotations
-+
 +import csv
  import json
  import os
@@ -100,9 +284,10 @@ index 87908bb..0371c70 100644
 -from dataclasses import dataclass, field, asdict
 -from typing import Any, Dict, List, Optional
 +import time
++from contextlib import contextmanager
 +from dataclasses import asdict, dataclass, field
 +from pathlib import Path
-+from typing import Any, Optional
++from typing import Any, Iterator, Optional
  
 -from .utils import join_line_continuations
 -from .graph_artifacts import (
@@ -113,7 +298,7 @@ index 87908bb..0371c70 100644
 -    get_graphs_root,
 -    write_batch_manifest,
 -)
-+from .utils import join_line_continuations, resolve_stata_executable
++from .utils import join_line_continuations, resolve_stata_executable, validate_session_name
  
  
  @dataclass
@@ -122,12 +307,23 @@ index 87908bb..0371c70 100644
      success: bool
      output: str
      error: str
-@@ -36,599 +32,148 @@ class Result:
+@@ -36,599 +29,435 @@ class Result:
          return json.dumps(asdict(self), ensure_ascii=False, indent=2)
  
  
 -# ── Graph command regex for auto-naming ──────────────────────────────────
--
++_RC = re.compile(r"^r\((\d+)\);\s*$", re.MULTILINE)
++_TOTAL = re.compile(r"__STATA_CLI_TOTAL__\s+(\d+)")
++_MATRIX_ROWS = re.compile(r"__STATA_CLI_MATRIX_ROWS__\s*(.*)")
++_MATRIX_COLS = re.compile(r"__STATA_CLI_MATRIX_COLS__\s*(.*)")
++_STATA_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
++_ESTIMATE_MATRIX = re.compile(r"^e\(([A-Za-z_][A-Za-z0-9_]*)\)$")
++
++
++def _stata_path(path: Path | str) -> str:
++    """Return a safely quoted path for a Stata double-quoted string."""
++    return str(path).replace("\\", "/").replace('"', '""')
+ 
 -_GRAPH_CMD_RE = re.compile(
 -    r"^(\s*)(scatter|histogram|twoway|kdensity|graph\s+"
 -    r"(?:bar|box|dot|pie|matrix|hbar|hbox|combine))\s+(.*)$",
@@ -135,12 +331,26 @@ index 87908bb..0371c70 100644
 -)
 -_GRAPH_NAME_RE = re.compile(r"\bname\s*\(", re.IGNORECASE)
 -_EXISTING_GRAPHN_RE = re.compile(r"\bname\s*\(\s*graph(\d+)", re.IGNORECASE)
-+_RC = re.compile(r"^r\((\d+)\);\s*$", re.MULTILINE)
++
++def _as_number(value: str) -> float | None:
++    value = value.strip()
++    if value in {"", "."}:
++        return None
++    try:
++        return float(value)
++    except ValueError:
++        return None
  
  
  class StataEngine:
 -    """Thin wrapper around PyStata for single-process command execution."""
-+    """Run stata-cli requests through native Stata batch mode only."""
++    """Run requests in independent Stata batch processes with durable session files.
++
++    Batch mode cannot retain Stata's full in-memory state.  This engine makes
++    the durable subset explicit: the active dataset and the most recent
++    e-class estimate are restored for every request and only committed after a
++    successful ``run`` or ``do`` invocation.
++    """
  
 -    def __init__(self, stata_path: str, edition: str = "mp", graphs_dir: Optional[str] = None, graph_format: str = "png"):
 +    def __init__(self, stata_path: str, edition: str = "mp", graphs_dir: Optional[str] = None,
@@ -158,28 +368,19 @@ index 87908bb..0371c70 100644
 -        self._last_r: dict = {}
 -        self._last_e: dict = {}
 -        self._last_s: dict = {}
-+        safe_session = re.sub(r"[^A-Za-z0-9_.-]", "_", session) or "default"
-+        self.state_dir = Path.home() / ".stata-cli" / "batch-sessions" / safe_session
++        self.session = validate_session_name(session)
++        self.state_dir = Path.home() / ".stata-cli" / "batch-sessions" / self.session
 +        self.state_dir.mkdir(parents=True, exist_ok=True)
 +        self.state_file = self.state_dir / "data.dta"
-+        self._last_r: dict[str, Any] = {}
-+        self._last_e: dict[str, Any] = {}
-+        self._last_s: dict[str, Any] = {}
++        self.estimate_file = self.state_dir / "estimate.ster"
++        self.lock_file = self.state_dir / ".lock"
  
      def _ensure_initialized(self) -> None:
 -        if self._initialized:
 -            return
-+        if not self.executable:
-+            raise RuntimeError(f"No batch-capable Stata executable found in: {self.stata_path}")
- 
+-
 -        os.environ["SYSDIR_STATA"] = self.stata_path
-+    def _command(self, do_file: str) -> list[str]:
-+        if os.name == "nt":
-+            return [self.executable, "/e", "do", do_file]
-+        # ``-q`` starts the macOS GUI executable quietly but does not make it
-+        # exit after the do-file.  ``-b`` is Stata's documented batch mode.
-+        return [self.executable, "-b", "do", do_file]
- 
+-
 -        from .utils import get_pystata_path
 -
 -        pystata_dir = get_pystata_path(self.stata_path)
@@ -194,9 +395,7 @@ index 87908bb..0371c70 100644
 -
 -        old_stdout = sys.stdout
 -        sys.stdout = io.StringIO()
-+    def _execute(self, code: str, timeout: float, *, echo: bool = True) -> Result:
-+        started = time.monotonic()
-         try:
+-        try:
 -            from pystata import config  # type: ignore[import-untyped]
 -            config.init(self.edition)
 -        finally:
@@ -207,27 +406,7 @@ index 87908bb..0371c70 100644
 -        self._stata = stata_module
 -
 -        if self.graph_format != "png":
-+            self._ensure_initialized()
-+        except Exception as exc:
-+            return Result(False, "", str(exc), 0.0, return_code=3)
-+        with tempfile.TemporaryDirectory(prefix="stata-cli-batch-") as directory:
-+            root = Path(directory)
-+            log_file = root / "stata.log"
-+            do_file = root / "request.do"
-+            stata_log = str(log_file).replace("\\", "/")
-+            state_file = str(self.state_file).replace("\\", "/")
-+            do_file.write_text(
-+                f'capture confirm file "{state_file}"\n'
-+                f'if _rc == 0 use "{state_file}", clear\n'
-+                "capture log close _all\n"
-+                f'log using "{stata_log}", replace text\n'
-+                f"set more off\n{code}\n"
-+                f'capture save "{state_file}", replace\n'
-+                "capture log close _all\n"
-+                "exit _rc\n",
-+                encoding="utf-8",
-+            )
-             try:
+-            try:
 -                from pystata import config as pystata_config  # type: ignore[import-untyped]
 -                pystata_config.set_graph_format(self.graph_format)
 -            except Exception:
@@ -242,21 +421,8 @@ index 87908bb..0371c70 100644
 -        self._initialized = True
 -
 -    # ── public API ────────────────────────────────────────────────────────
-+                completed = subprocess.run(
-+                    self._command(str(do_file)), text=True, capture_output=True,
-+                    cwd=directory,
-+                    timeout=timeout, check=False,
-+                )
-+            except subprocess.TimeoutExpired:
-+                return Result(False, "", f"Stata batch execution timed out after {timeout:g} seconds", time.monotonic() - started, 1)
-+            output = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else ""
-+            if not output:
-+                output = (completed.stdout or "") + (completed.stderr or "")
-+            matches = _RC.findall(output)
-+            stata_rc = int(matches[-1]) if matches else completed.returncode
-+            return Result(stata_rc == 0, output, "" if stata_rc == 0 else output, time.monotonic() - started, stata_rc)
- 
-     def run(self, code: str, timeout: float = 600.0) -> Result:
+-
+-    def run(self, code: str, timeout: float = 600.0) -> Result:
 -        """Execute a Stata code string and return captured output."""
 -        self._ensure_initialized()
 -        code = join_line_continuations(code)
@@ -289,9 +455,41 @@ index 87908bb..0371c70 100644
 -
 -            old_stdout = sys.stdout
 -            sys.stdout = io.StringIO()
--            try:
++        if not self.executable:
++            raise RuntimeError(f"No batch-capable Stata executable found in: {self.stata_path}")
++
++    def _command(self, do_file: str) -> list[str]:
++        if os.name == "nt":
++            return [self.executable, "/e", "do", do_file]
++        return [self.executable, "-b", "do", do_file]
++
++    @contextmanager
++    def _session_lock(self, timeout: float) -> Iterator[None]:
++        """Serialize access to the disk-backed state for one session."""
++        deadline = time.monotonic() + max(0.0, timeout)
++        with self.lock_file.open("a+b") as handle:
++            handle.seek(0, os.SEEK_END)
++            if handle.tell() == 0:
++                handle.write(b"0")
++                handle.flush()
++            while True:
++                try:
++                    if os.name == "nt":
++                        import msvcrt
++                        handle.seek(0)
++                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
++                    else:
++                        import fcntl
++                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++                    break
++                except OSError:
++                    if time.monotonic() >= deadline:
++                        raise TimeoutError(f"Timed out waiting for Stata session '{self.session}'")
++                    time.sleep(0.05)
+             try:
 -                self._stata.run(teardown, echo=False, inline=False)
--            finally:
++                yield
+             finally:
 -                captured_stdout = sys.stdout.getvalue()
 -                sys.stdout = old_stdout
 -
@@ -323,9 +521,8 @@ index 87908bb..0371c70 100644
 -            return Result(False, error_str, "", elapsed, return_code=rc or 1)
 -        finally:
 -            self._remove(log_file)
-+        return self._execute(join_line_continuations(code), timeout)
- 
-     def run_file(self, path: str, timeout: float = 600.0) -> Result:
+-
+-    def run_file(self, path: str, timeout: float = 600.0) -> Result:
 -        """Execute a .do file with graph auto-naming and ``///`` preprocessing."""
 -        path = os.path.abspath(path)
 -        if not os.path.isfile(path):
@@ -409,18 +606,20 @@ index 87908bb..0371c70 100644
 -            return {"status": "error", "error": str(exc)}
 -        finally:
 -            if if_condition:
--                try:
+                 try:
 -                    self._stata.run(f"capture frame drop {frame_name}", inline=False, echo=False)
 -                except Exception:
--                    pass
-+        source = Path(path).expanduser().resolve()
-+        if not source.is_file():
-+            return Result(False, "", f"File not found: {source}", 0.0, 2)
-+        directory = str(source.parent).replace("\\", "/")
-+        file_name = str(source).replace("\\", "/")
-+        return self._execute(f'cd "{directory}"\ndo "{file_name}"', timeout)
++                    if os.name == "nt":
++                        import msvcrt
++                        handle.seek(0)
++                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
++                    else:
++                        import fcntl
++                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
++                except OSError:
+                     pass
  
-     def help(self, topic: str) -> Result:
+-    def help(self, topic: str) -> Result:
 -        """Return Stata help text for *topic*."""
 -        self._ensure_initialized()
 -        topic = topic.strip().lstrip("#").replace(" ", "_").split(",")[0].strip()
@@ -458,8 +657,20 @@ index 87908bb..0371c70 100644
 -            f'    display as error "help file not found for: {topic}"\n'
 -            f'}}\n'
 -            f'quietly set linesize `_stata_help_old_linesize\'\n'
--        )
--
++    def _restore_state_code(self) -> str:
++        data_file = _stata_path(self.state_file)
++        estimate_file = _stata_path(self.estimate_file)
++        return (
++            f'capture confirm file "{data_file}"\n'
++            "if _rc == 0 {\n"
++            f'    use "{data_file}", clear\n'
++            "}\n"
++            f'capture confirm file "{estimate_file}"\n'
++            "if _rc == 0 {\n"
++            f'    quietly estimates use "{estimate_file}"\n'
++            "}\n"
+         )
+ 
 -        result = self.run(stata_code)
 -
 -        if result.output:
@@ -475,14 +686,25 @@ index 87908bb..0371c70 100644
 -    def get_return(self, rtype: str = "r") -> Dict[str, Any]:
 -        """Retrieve stored results: r(), e(), or s()."""
 -        self._ensure_initialized()
--        try:
++    @staticmethod
++    def _result_error(return_code: int, fallback: str = "") -> str:
++        if return_code > 0:
++            return f"Stata batch execution failed with r({return_code})."
++        return fallback or "Stata batch execution failed."
++
++    def _commit_state(self, data_stage: Path, estimate_stage: Path, has_data: bool) -> str | None:
++        if has_data and not data_stage.is_file():
++            return "Stata completed without writing the session dataset."
+         try:
 -            if rtype == "r":
 -                return {"status": "success", "type": "r", "results": dict(self._last_r)}
 -            elif rtype == "e":
 -                return {"status": "success", "type": "e", "results": dict(self._last_e)}
 -            elif rtype == "s":
 -                return {"status": "success", "type": "s", "results": dict(self._last_s)}
--            else:
++            if estimate_stage.is_file():
++                os.replace(estimate_stage, self.estimate_file)
+             else:
 -                return {"status": "error", "error": f"Unknown return type: {rtype}"}
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
@@ -504,48 +726,15 @@ index 87908bb..0371c70 100644
 -                    "label": sfi.Data.getVarLabel(i),
 -                    "is_string": sfi.Data.isVarTypeStr(i),
 -                })
-+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", topic.strip()):
-+            return Result(False, "", "Invalid topic name", 0.0, 2)
-+        return self._execute(f"help {topic.strip()}", 600.0)
-+
-+    def _unsupported(self, name: str) -> dict[str, Any]:
-+        return {"status": "error", "error": f"{name} requires an active batch daemon session"}
-+
-+    def get_data(self, if_condition: Optional[str] = None, max_rows: int = 10000) -> dict[str, Any]:
-+        max_rows = max(1, max_rows)
-+        with tempfile.TemporaryDirectory(prefix="stata-cli-data-") as directory:
-+            csv_file = Path(directory) / "data.csv"
-+            stata_csv = str(csv_file).replace("\\", "/")
-+            condition = f"keep if {if_condition}" if if_condition else ""
-+            result = self._execute(
-+                "preserve\n"
-+                f"{condition}\n"
-+                f'export delimited using "{stata_csv}", replace\n'
-+                "restore",
-+                600.0,
-+            )
-+            if not result.success:
-+                return {"status": "error", "error": result.error or result.output}
-+            if not csv_file.exists():
-+                return {"status": "success", "data": [], "columns": [], "dtypes": {}, "rows": 0, "total_rows": 0, "displayed_rows": 0, "max_rows": max_rows}
-+            with csv_file.open(encoding="utf-8-sig", newline="") as stream:
-+                rows = list(csv.reader(stream))
-+            columns = rows[0] if rows else []
-+            values = rows[1:]
-+            displayed = values[:max_rows]
-             return {
+-            return {
 -                "status": "success",
 -                "n_vars": nvar,
 -                "n_obs": nobs,
 -                "variables": variables,
-+                "status": "success", "data": displayed, "columns": columns,
-+                "dtypes": {column: "str" for column in columns}, "rows": len(displayed),
-+                "index": list(range(len(displayed))), "total_rows": len(values),
-+                "displayed_rows": len(displayed), "max_rows": max_rows,
-             }
+-            }
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
- 
+-
 -    def get_matrix(self, name: str) -> Dict[str, Any]:
 -        """Return a Stata matrix as a dict."""
 -        self._ensure_initialized()
@@ -567,13 +756,7 @@ index 87908bb..0371c70 100644
 -            }
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
-+    def get_vars(self) -> dict[str, Any]:
-+        data = self.get_data(max_rows=1)
-+        if data.get("status") != "success":
-+            return data
-+        variables = [{"name": name, "type": "unknown", "format": "", "label": "", "is_string": False} for name in data["columns"]]
-+        return {"status": "success", "n_vars": len(variables), "n_obs": data["total_rows"], "variables": variables}
- 
+-
 -    def get_labels(self, name: Optional[str] = None, var: Optional[str] = None) -> Dict[str, Any]:
 -        """Return value labels."""
 -        self._ensure_initialized()
@@ -592,9 +775,7 @@ index 87908bb..0371c70 100644
 -            return {"status": "success", "names": names}
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
-+    def get_matrix(self, name: str) -> dict[str, Any]:
-+        return self._unsupported("matrix")
- 
+-
 -    def get_macro(self, name: str) -> Dict[str, Any]:
 -        """Get the value of a Stata macro."""
 -        self._ensure_initialized()
@@ -604,9 +785,7 @@ index 87908bb..0371c70 100644
 -            return {"status": "success", "name": name, "value": value}
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
-+    def get_labels(self, name: Optional[str] = None, var: Optional[str] = None) -> dict[str, Any]:
-+        return self._unsupported("labels")
- 
+-
 -    def set_macro(self, name: str, value: str) -> Dict[str, Any]:
 -        """Set a Stata global macro."""
 -        self._ensure_initialized()
@@ -616,9 +795,7 @@ index 87908bb..0371c70 100644
 -            return {"status": "success", "name": name, "value": value}
 -        except Exception as exc:
 -            return {"status": "error", "error": str(exc)}
-+    def get_macro(self, name: str) -> dict[str, Any]:
-+        return self._unsupported("macro")
- 
+-
 -    def get_frames(self) -> Dict[str, Any]:
 -        """Return list of Stata frames and the current working frame."""
 -        self._ensure_initialized()
@@ -645,12 +822,20 @@ index 87908bb..0371c70 100644
 -        """Cleanup placeholder."""
 -
 -    # ── graph detection ──────────────────────────────────────────────────
-+    def set_macro(self, name: str, value: str) -> dict[str, Any]:
-+        return self._unsupported("macro")
++                self.estimate_file.unlink(missing_ok=True)
++            if has_data:
++                os.replace(data_stage, self.state_file)
++            else:
++                self.state_file.unlink(missing_ok=True)
++        except OSError as exc:
++            return f"Unable to commit Stata session state: {exc}"
++        return None
  
 -    def _capture_stored_results(self) -> None:
 -        """Snapshot r(), e(), s() results via sfi before log close clears them."""
--        try:
++    def _execute(self, code: str, timeout: float, *, commit: bool) -> Result:
++        started = time.monotonic()
+         try:
 -            import sfi  # type: ignore[import-untyped]
 -        except ImportError:
 -            return
@@ -674,9 +859,7 @@ index 87908bb..0371c70 100644
 -                            result[name] = sfi.Macro.getGlobal(f"{rtype}({name})")
 -                        except Exception:
 -                            pass
-+    def get_frames(self) -> dict[str, Any]:
-+        return self._unsupported("frame")
- 
+-
 -                if rtype != "s":
 -                    matrix_names = sfi.SFIToolkit.listReturn(cat, "matrix")
 -                    if matrix_names and matrix_names.strip():
@@ -697,9 +880,7 @@ index 87908bb..0371c70 100644
 -            self._stlib.StataSO_Execute(get_encode_str("qui _gr_list on"), False)
 -        except Exception:
 -            pass
-+    def get_return(self, rtype: str = "r") -> dict[str, Any]:
-+        return {"status": "success", "type": rtype, "results": getattr(self, f"_last_{rtype}", {})}
- 
+-
 -    def _detect_and_export_graphs(self) -> List[Dict[str, Any]]:
 -        if self._stlib is None:
 -            return []
@@ -721,7 +902,34 @@ index 87908bb..0371c70 100644
 -                try:
 -                    self._stlib.StataSO_Execute(
 -                        get_encode_str(f"quietly graph display {gname}"), False
--                    )
++            self._ensure_initialized()
++            with self._session_lock(timeout):
++                with tempfile.TemporaryDirectory(prefix="stata-cli-batch-") as directory:
++                    root = Path(directory)
++                    log_file = root / "stata.log"
++                    do_file = root / "request.do"
++                    data_stage = root / "data.dta"
++                    estimate_stage = root / "estimate.ster"
++                    commit_code = ""
++                    if commit:
++                        commit_code = (
++                            "if c(k) > 0 {\n"
++                            f'    quietly save "{_stata_path(data_stage)}", replace\n'
++                            "}\n"
++                            f'capture quietly estimates save "{_stata_path(estimate_stage)}", replace\n'
++                        )
++                    do_file.write_text(
++                        self._restore_state_code()
++                        + "capture log close _all\n"
++                        + f'log using "{_stata_path(log_file)}", replace text\n'
++                        + "set more off\n"
++                        + code.rstrip()
++                        + "\n"
++                        + commit_code
++                        + "capture log close _all\n"
++                        + "exit 0\n",
++                        encoding="utf-8",
+                     )
 -                    ext = self.graph_format
 -                    graph_file = os.path.join(batch["batch_dir"], f"{gname}.{ext}")
 -                    graph_file_stata = graph_file.replace("\\", "/")
@@ -764,7 +972,7 @@ index 87908bb..0371c70 100644
 -            existing_nums: set[int] = set()
 -            for line in joined_lines:
 -                for m in _EXISTING_GRAPHN_RE.findall(line):
--                    try:
+                     try:
 -                        existing_nums.add(int(m))
 -                    except ValueError:
 -                        pass
@@ -787,7 +995,32 @@ index 87908bb..0371c70 100644
 -                    modified = True
 -                else:
 -                    out_lines.append(line)
--
++                        completed = subprocess.run(
++                            self._command(str(do_file)), text=True, capture_output=True,
++                            cwd=directory, timeout=timeout, check=False,
++                        )
++                    except subprocess.TimeoutExpired:
++                        return Result(False, "", f"Stata batch execution timed out after {timeout:g} seconds.", time.monotonic() - started, 1)
++                    except OSError as exc:
++                        return Result(False, "", f"Unable to start Stata batch execution: {exc}", time.monotonic() - started, 3)
++
++                    output = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else ""
++                    if not output:
++                        output = (completed.stdout or "") + (completed.stderr or "")
++                    matches = _RC.findall(output)
++                    stata_rc = int(matches[-1]) if matches else completed.returncode
++                    if stata_rc != 0:
++                        return Result(False, output, self._result_error(stata_rc), time.monotonic() - started, stata_rc)
++                    if commit:
++                        error = self._commit_state(data_stage, estimate_stage, data_stage.is_file())
++                        if error:
++                            return Result(False, output, error, time.monotonic() - started, 3)
++                    return Result(True, output, "", time.monotonic() - started, 0)
++        except TimeoutError as exc:
++            return Result(False, "", str(exc), time.monotonic() - started, 1)
++        except OSError as exc:
++            return Result(False, "", f"Unable to prepare Stata session: {exc}", time.monotonic() - started, 3)
+ 
 -            if not modified:
 -                return path
 -
@@ -797,10 +1030,24 @@ index 87908bb..0371c70 100644
 -            return tmp.name
 -        except Exception:
 -            return path
--
++    def run(self, code: str, timeout: float = 600.0) -> Result:
++        return self._execute(join_line_continuations(code), timeout, commit=True)
+ 
 -    # ── internals ─────────────────────────────────────────────────────────
--
--    @staticmethod
++    def run_file(self, path: str, timeout: float = 600.0) -> Result:
++        source = Path(path).expanduser().resolve()
++        if not source.is_file():
++            return Result(False, "", f"File not found: {source}", 0.0, 2)
++        directory = _stata_path(source.parent)
++        file_name = _stata_path(source)
++        return self._execute(f'cd "{directory}"\ndo "{file_name}"', timeout, commit=True)
++
++    def help(self, topic: str, timeout: float = 600.0) -> Result:
++        if not re.fullmatch(r"[A-Za-z0-9_.-]+", topic.strip()):
++            return Result(False, "", "Invalid topic name", 0.0, 2)
++        return self._execute(f"help {topic.strip()}", timeout, commit=False)
+ 
+     @staticmethod
 -    def _read_log(path: str) -> str:
 -        if not os.path.isfile(path):
 -            return ""
@@ -809,8 +1056,13 @@ index 87908bb..0371c70 100644
 -                return fh.read()
 -        except OSError:
 -            return ""
--
--    @staticmethod
++    def _unsupported(name: str) -> dict[str, Any]:
++        return {
++            "status": "error",
++            "error": f"{name} is not available across native Stata batch invocations. Export it from run/do instead.",
++        }
+ 
+     @staticmethod
 -    def _remove(path: str) -> None:
 -        try:
 -            if os.path.isfile(path):
@@ -828,22 +1080,267 @@ index 87908bb..0371c70 100644
 -        output,
 -    )
 -
--
++    def _error(result: Result) -> dict[str, Any]:
++        return {"status": "error", "error": result.error or result.output or "Stata query failed."}
++
++    def get_data(self, if_condition: Optional[str] = None, max_rows: int = 10000,
++                 timeout: float = 600.0) -> dict[str, Any]:
++        max_rows = max(1, max_rows)
++        with tempfile.TemporaryDirectory(prefix="stata-cli-data-") as directory:
++            csv_file = Path(directory) / "data.csv"
++            condition = f"keep if {if_condition}" if if_condition else ""
++            result = self._execute(
++                "preserve\n"
++                f"{condition}\n"
++                "count\n"
++                "local stata_cli_total = r(N)\n"
++                "if `stata_cli_total' > 0 {\n"
++                f"    keep in 1/{max_rows}\n"
++                "}\n"
++                f'export delimited using "{_stata_path(csv_file)}", replace\n'
++                "display \"__STATA_CLI_TOTAL__ `stata_cli_total'\"\n"
++                "restore",
++                timeout,
++                commit=False,
++            )
++            if not result.success:
++                return self._error(result)
++            total_match = _TOTAL.search(result.output)
++            total_rows = int(total_match.group(1)) if total_match else 0
++            rows: list[list[str]] = []
++            columns: list[str] = []
++            if csv_file.exists():
++                with csv_file.open(encoding="utf-8-sig", newline="") as stream:
++                    reader = csv.reader(stream)
++                    columns = next(reader, [])
++                    rows = list(reader)
++            metadata = self.get_vars(timeout=timeout)
++            dtypes = {column: "unknown" for column in columns}
++            if metadata.get("status") == "success":
++                dtypes.update({item["name"]: item["type"] for item in metadata.get("variables", [])})
++            return {
++                "status": "success", "data": rows, "columns": columns, "dtypes": dtypes,
++                "rows": len(rows), "index": list(range(len(rows))), "total_rows": total_rows,
++                "displayed_rows": len(rows), "max_rows": max_rows,
++            }
+ 
 -_STATA_ERROR_RE = re.compile(r"^r\((\d+)\);\s*$", re.MULTILINE)
--
--
++    def get_vars(self, timeout: float = 600.0) -> dict[str, Any]:
++        with tempfile.TemporaryDirectory(prefix="stata-cli-vars-") as directory:
++            csv_file = Path(directory) / "variables.csv"
++            metadata_file = Path(directory) / "variables.dta"
++            code = (
++                "tempname stata_cli_post\n"
++                f"postfile `stata_cli_post' str32 name str32 storage str32 display_format str244 variable_label str80 value_label byte is_string using \"{_stata_path(metadata_file)}\", replace\n"
++                "quietly ds\n"
++                "local stata_cli_vars `r(varlist)'\n"
++                "foreach stata_cli_var of local stata_cli_vars {\n"
++                "    local stata_cli_type : type `stata_cli_var'\n"
++                "    local stata_cli_format : format `stata_cli_var'\n"
++                "    local stata_cli_label : variable label `stata_cli_var'\n"
++                "    local stata_cli_value_label : value label `stata_cli_var'\n"
++                "    local stata_cli_is_string = substr(\"`stata_cli_type'\", 1, 3) == \"str\"\n"
++                "    post `stata_cli_post' (`\"`stata_cli_var'\"') (`\"`stata_cli_type'\"') (`\"`stata_cli_format'\"') (`\"`stata_cli_label'\"') (`\"`stata_cli_value_label'\"') (`stata_cli_is_string')\n"
++                "}\n"
++                "postclose `stata_cli_post'\n"
++                "preserve\n"
++                f'use "{_stata_path(metadata_file)}", clear\n'
++                f'export delimited using "{_stata_path(csv_file)}", replace\n'
++                "restore\n"
++                "count\n"
++                "display \"__STATA_CLI_TOTAL__ `r(N)'\""
++            )
++            result = self._execute(code, timeout, commit=False)
++            if not result.success:
++                return self._error(result)
++            total_match = _TOTAL.search(result.output)
++            total_rows = int(total_match.group(1)) if total_match else 0
++            variables: list[dict[str, Any]] = []
++            if csv_file.exists():
++                with csv_file.open(encoding="utf-8-sig", newline="") as stream:
++                    for item in csv.DictReader(stream):
++                        variables.append({
++                            "name": item.get("name", ""),
++                            "type": item.get("storage", ""),
++                            "format": item.get("display_format", ""),
++                            "label": item.get("variable_label", ""),
++                            "value_label": item.get("value_label", ""),
++                            "is_string": item.get("is_string", "0") in {"1", "true", "True"},
++                        })
++            return {"status": "success", "n_vars": len(variables), "n_obs": total_rows, "variables": variables}
++
++    def get_matrix(self, name: str, timeout: float = 600.0) -> dict[str, Any]:
++        match = _ESTIMATE_MATRIX.fullmatch(name.strip())
++        if not match:
++            return self._unsupported("Only e-class matrices")
++        with tempfile.TemporaryDirectory(prefix="stata-cli-matrix-") as directory:
++            csv_file = Path(directory) / "matrix.csv"
++            code = (
++                f"matrix __stata_cli_matrix = {name.strip()}\n"
++                "local stata_cli_rows : rowfullnames __stata_cli_matrix\n"
++                "local stata_cli_cols : colfullnames __stata_cli_matrix\n"
++                "preserve\n"
++                "clear\n"
++                "svmat double __stata_cli_matrix\n"
++                f'export delimited using "{_stata_path(csv_file)}", replace\n'
++                "restore\n"
++                "display \"__STATA_CLI_MATRIX_ROWS__ `stata_cli_rows'\"\n"
++                "display \"__STATA_CLI_MATRIX_COLS__ `stata_cli_cols'\""
++            )
++            result = self._execute(code, timeout, commit=False)
++            if not result.success:
++                if result.return_code in {111, 301}:
++                    return {"status": "error", "error": f"No persisted e-class matrix is available for {name}."}
++                return self._error(result)
++            values: list[list[float | None]] = []
++            if csv_file.exists():
++                with csv_file.open(encoding="utf-8-sig", newline="") as stream:
++                    reader = csv.reader(stream)
++                    next(reader, None)
++                    values = [[_as_number(value) for value in row] for row in reader]
++            row_matches = _MATRIX_ROWS.findall(result.output)
++            col_matches = _MATRIX_COLS.findall(result.output)
++            row_names = row_matches[-1].split() if row_matches else []
++            col_names = col_matches[-1].split() if col_matches else []
++            return {
++                "status": "success", "name": name, "rows": len(values),
++                "cols": len(values[0]) if values else len(col_names), "row_names": row_names,
++                "col_names": col_names, "data": values,
++            }
+ 
++    def get_labels(self, name: Optional[str] = None, var: Optional[str] = None,
++                   timeout: float = 600.0) -> dict[str, Any]:
++        if var:
++            if not _STATA_NAME.fullmatch(var):
++                return {"status": "error", "error": "Invalid Stata variable name."}
++            variables = self.get_vars(timeout=timeout)
++            if variables.get("status") != "success":
++                return variables
++            item = next((entry for entry in variables["variables"] if entry["name"] == var), None)
++            if item is None:
++                return {"status": "error", "error": f"Variable not found: {var}"}
++            label_name = item.get("value_label", "")
++            if not label_name:
++                return {"status": "success", "variable": var, "label_name": "", "labels": {}}
++            response = self.get_labels(name=label_name, timeout=timeout)
++            if response.get("status") == "success":
++                response["variable"] = var
++                response["label_name"] = label_name
++            return response
++        if name:
++            if not _STATA_NAME.fullmatch(name):
++                return {"status": "error", "error": "Invalid Stata value-label name."}
++            result = self._execute(f"label list {name}", timeout, commit=False)
++            if not result.success:
++                return self._error(result)
++            labels: dict[str, str] = {}
++            active = False
++            for line in result.output.splitlines():
++                stripped = line.strip()
++                if stripped == f"{name}:":
++                    active = True
++                    continue
++                if active and stripped.startswith("."):
++                    break
++                if active:
++                    entry = re.match(r"^(-?(?:\d+(?:\.\d*)?|\.\w+))\s+(.*)$", stripped)
++                    if entry:
++                        labels[entry.group(1)] = entry.group(2).strip()
++            return {"status": "success", "name": name, "labels": labels}
++        result = self._execute("label dir", timeout, commit=False)
++        if not result.success:
++            return self._error(result)
++        names: list[str] = []
++        active = False
++        for line in result.output.splitlines():
++            stripped = line.strip()
++            if stripped == ". label dir":
++                active = True
++                continue
++            if active and stripped.startswith("."):
++                break
++            if active and stripped and _STATA_NAME.fullmatch(stripped):
++                names.append(stripped)
++        return {"status": "success", "names": names}
++
++    def get_macro(self, name: str, timeout: float = 600.0) -> dict[str, Any]:
++        return self._unsupported("macro")
++
++    def set_macro(self, name: str, value: str, timeout: float = 600.0) -> dict[str, Any]:
++        return self._unsupported("macro")
++
++    def get_frames(self, timeout: float = 600.0) -> dict[str, Any]:
++        return self._unsupported("frame")
++
++    def get_return(self, rtype: str = "r", timeout: float = 600.0) -> dict[str, Any]:
++        if rtype != "e":
++            return self._unsupported(f"return {rtype}")
++        result = self._execute("ereturn list", timeout, commit=False)
++        if not result.success:
++            if result.return_code in {111, 301}:
++                return {"status": "error", "error": "No persisted e-class estimation is available."}
++            return self._error(result)
++        section = ""
++        values: dict[str, Any] = {}
++        for line in result.output.splitlines():
++            stripped = line.strip()
++            if stripped in {"scalars:", "macros:", "matrices:"}:
++                section = stripped[:-1]
++                continue
++            if not section or not stripped:
++                continue
++            scalar = re.match(r"^e\(([^)]+)\)\s+=\s+(.+)$", stripped)
++            macro = re.match(r'^e\(([^)]+)\)\s+:\s+"?(.*?)"?$', stripped)
++            matrix = re.match(r"^e\(([^)]+)\)\s+:\s+(.+)$", stripped)
++            if section == "scalars" and scalar:
++                values[scalar.group(1)] = _as_number(scalar.group(2))
++            elif section == "macros" and macro:
++                values[macro.group(1)] = macro.group(2)
++            elif section == "matrices" and matrix:
++                matrix_name = matrix.group(1)
++                values[f"matrix:{matrix_name}"] = f"[matrix, use 'stata-cli matrix e({matrix_name})']"
++        return {"status": "success", "type": "e", "results": values}
+ 
 -def _extract_return_code(output: str) -> int:
 -    """Extract the last Stata return code from output. 0 if none found."""
 -    matches = _STATA_ERROR_RE.findall(output)
 -    return int(matches[-1]) if matches else 0
 +    def stop(self) -> bool:
 +        return False
-
 diff --git a/src/stata_cli/main.py b/src/stata_cli/main.py
-index ddb88af..a82d40c 100644
+index ddb88af..b586cd7 100644
 --- a/src/stata_cli/main.py
 +++ b/src/stata_cli/main.py
-@@ -64,7 +64,7 @@ def _get_engine(ctx) -> StataEngine:
+@@ -10,7 +10,7 @@ import click
+ from . import __version__
+ from .engine import StataEngine, Result
+ from .output_filter import apply_compact_filter, check_token_limit, clean_log_wrapper
+-from .utils import detect_stata_path
++from .utils import detect_stata_path, validate_session_name
+ 
+ 
+ # Exit codes
+@@ -29,7 +29,7 @@ def _exit(code: int) -> None:
+ 
+ @click.group()
+ @click.version_option(__version__, prog_name="stata-cli")
+-@click.option("--stata-path", envvar="STATA_PATH", default=None, help="Path to Stata installation directory.")
++@click.option("--stata-path", envvar="STATA_PATH", default=None, help="Path to a Stata executable or installation directory.")
+ @click.option("--edition", type=click.Choice(["mp", "se", "be"], case_sensitive=False), default="mp", help="Stata edition.")
+ @click.option("--compact", is_flag=True, default=False, help="Apply compact output filter (strip verbose noise).")
+ @click.option("--json", "use_json", is_flag=True, default=False, help="Output results as JSON (for agent consumption).")
+@@ -43,6 +43,10 @@ def _exit(code: int) -> None:
+ @click.pass_context
+ def cli(ctx, stata_path, edition, compact, use_json, timeout, max_tokens, no_daemon, session, graphs_dir, graph_format, log_file):
+     """Command-line interface for Stata."""
++    try:
++        session = validate_session_name(session)
++    except ValueError as exc:
++        raise click.BadParameter(str(exc), param_hint="--session") from exc
+     ctx.ensure_object(dict)
+     ctx.obj["stata_path"] = stata_path
+     ctx.obj["edition"] = edition
+@@ -64,7 +68,7 @@ def _get_engine(ctx) -> StataEngine:
          click.echo("Set --stata-path or the STATA_PATH environment variable.", err=True)
          _exit(EXIT_INIT_FAILURE)
      try:
@@ -852,29 +1349,228 @@ index ddb88af..a82d40c 100644
          return engine
      except Exception as exc:
          click.echo(f"Error initializing Stata: {exc}", err=True)
-@@ -510,7 +510,7 @@ def daemon():
+@@ -126,6 +130,14 @@ def _print_result(result, compact: bool, use_json: bool = False, max_tokens: int
+ 
+     graphs = result.extra.get("graphs", []) if result.extra else []
+ 
++    if log_file and output:
++        try:
++            with open(log_file, "a", encoding="utf-8") as fh:
++                fh.write(output + "\n")
++            if not use_json:
++                click.echo(f"[log] Output appended to: {log_file}")
++        except OSError as exc:
++            click.echo(f"[log] Failed to write log: {exc}", err=True)
+     if use_json:
+         click.echo(result.to_json())
+         if not result.success:
+@@ -137,19 +149,19 @@ def _print_result(result, compact: bool, use_json: bool = False, max_tokens: int
+     if graphs:
+         for g in graphs:
+             click.echo(f"[graph] {g.get('name', 'graph')}: {g.get('path', '')}")
+-    if log_file and output:
+-        try:
+-            with open(log_file, "a", encoding="utf-8") as fh:
+-                fh.write(output + "\n")
+-            click.echo(f"[log] Output appended to: {log_file}")
+-        except OSError as exc:
+-            click.echo(f"[log] Failed to write log: {exc}", err=True)
+     if not result.success:
+         if result.error:
+             click.echo(result.error, err=True)
+         _exit(EXIT_STATA_ERROR)
+ 
+ 
++def _print_response(response: dict) -> None:
++    """Print a structured query response and preserve shell failure semantics."""
++    click.echo(json.dumps(response, ensure_ascii=False, indent=2))
++    if response.get("status") == "error":
++        _exit(EXIT_STATA_ERROR)
++
++
+ # ── Commands ─────────────────────────────────────────────────────────────
+ 
+ @cli.command()
+@@ -226,16 +238,16 @@ def data_cmd(ctx, if_condition, rows):
+         from .daemon import DaemonClient
+         client = DaemonClient(ctx.obj.get("session", "default"))
+         if not ctx.obj.get("no_daemon") and client.is_running() and client.connect():
+-            resp = client.send("get_data", {"if_condition": if_condition, "max_rows": rows})
++            resp = client.send("get_data", {"if_condition": if_condition, "max_rows": rows, "timeout": ctx.obj["timeout"]})
+             client.close()
+-            click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++            _print_response(resp)
+             return
+     except Exception:
+         pass
+ 
+     engine = _get_engine(ctx)
+-    resp = engine.get_data(if_condition=if_condition, max_rows=rows)
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++    resp = engine.get_data(if_condition=if_condition, max_rows=rows, timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ @cli.command("help")
+@@ -252,14 +264,8 @@ def help_cmd(ctx, topic):
+     result = _try_daemon(ctx, "help", {"topic": topic})
+     if result is None:
+         engine = _get_engine(ctx)
+-        result = engine.help(topic)
+-    if ctx.obj["json"]:
+-        click.echo(result.to_json())
+-    elif result.output and result.output.strip():
+-        click.echo(result.output)
+-    else:
+-        click.echo(f"No help found for: {topic}", err=True)
+-        _exit(EXIT_STATA_ERROR)
++        result = engine.help(topic, timeout=ctx.obj["timeout"])
++    _print_result(result, ctx.obj["compact"], use_json=ctx.obj["json"], max_tokens=ctx.obj["max_tokens"], log_file=ctx.obj.get("log_file"))
+ 
+ 
+ @cli.command("stop")
+@@ -292,11 +298,11 @@ def return_cmd(ctx, rtype):
+       stata-cli return e       # e() results after estimation
+       stata-cli return s       # s() results
+     """
+-    resp = _try_daemon_dict(ctx, "get_return", {"rtype": rtype.lower()})
++    resp = _try_daemon_dict(ctx, "get_return", {"rtype": rtype.lower(), "timeout": ctx.obj["timeout"]})
+     if resp is None:
+         engine = _get_engine(ctx)
+-        resp = engine.get_return(rtype.lower())
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++        resp = engine.get_return(rtype.lower(), timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ @cli.command("vars")
+@@ -310,17 +316,17 @@ def vars_cmd(ctx, names):
+       stata-cli vars                # all variables
+       stata-cli vars price mpg      # specific variables
+     """
+-    resp = _try_daemon_dict(ctx, "get_vars", {})
++    resp = _try_daemon_dict(ctx, "get_vars", {"timeout": ctx.obj["timeout"]})
+     if resp is None:
+         engine = _get_engine(ctx)
+-        resp = engine.get_vars()
++        resp = engine.get_vars(timeout=ctx.obj["timeout"])
+ 
+     if names and resp.get("status") == "success":
+         name_set = set(names)
+         resp["variables"] = [v for v in resp.get("variables", []) if v["name"] in name_set]
+         resp["n_vars"] = len(resp["variables"])
+ 
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++    _print_response(resp)
+ 
+ 
+ @cli.command("matrix")
+@@ -335,11 +341,11 @@ def matrix_cmd(ctx, name):
+       stata-cli matrix e(V)        # variance-covariance matrix
+       stata-cli matrix r(table)    # results table
+     """
+-    resp = _try_daemon_dict(ctx, "get_matrix", {"name": name})
++    resp = _try_daemon_dict(ctx, "get_matrix", {"name": name, "timeout": ctx.obj["timeout"]})
+     if resp is None:
+         engine = _get_engine(ctx)
+-        resp = engine.get_matrix(name)
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++        resp = engine.get_matrix(name, timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ @cli.command("labels")
+@@ -355,11 +361,11 @@ def labels_cmd(ctx, name, var):
+       stata-cli labels origin         # show label-value mapping
+       stata-cli labels --var foreign  # show label for a variable
+     """
+-    resp = _try_daemon_dict(ctx, "get_labels", {"name": name, "var": var})
++    resp = _try_daemon_dict(ctx, "get_labels", {"name": name, "var": var, "timeout": ctx.obj["timeout"]})
+     if resp is None:
+         engine = _get_engine(ctx)
+-        resp = engine.get_labels(name=name, var=var)
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++        resp = engine.get_labels(name=name, var=var, timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ @cli.command("macro")
+@@ -380,16 +386,16 @@ def macro_cmd(ctx, action, name, value):
+         if value is None:
+             click.echo("Error: value is required for 'set'.", err=True)
+             _exit(EXIT_USAGE_ERROR)
+-        resp = _try_daemon_dict(ctx, "set_macro", {"name": name, "value": value})
++        resp = _try_daemon_dict(ctx, "set_macro", {"name": name, "value": value, "timeout": ctx.obj["timeout"]})
+         if resp is None:
+             engine = _get_engine(ctx)
+-            resp = engine.set_macro(name, value)
++            resp = engine.set_macro(name, value, timeout=ctx.obj["timeout"])
+     else:
+-        resp = _try_daemon_dict(ctx, "get_macro", {"name": name})
++        resp = _try_daemon_dict(ctx, "get_macro", {"name": name, "timeout": ctx.obj["timeout"]})
+         if resp is None:
+             engine = _get_engine(ctx)
+-            resp = engine.get_macro(name)
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++            resp = engine.get_macro(name, timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ @cli.command("frame")
+@@ -401,11 +407,11 @@ def frame_cmd(ctx):
+     Examples:
+       stata-cli frame
+     """
+-    resp = _try_daemon_dict(ctx, "get_frames", {})
++    resp = _try_daemon_dict(ctx, "get_frames", {"timeout": ctx.obj["timeout"]})
+     if resp is None:
+         engine = _get_engine(ctx)
+-        resp = engine.get_frames()
+-    click.echo(json.dumps(resp, ensure_ascii=False, indent=2))
++        resp = engine.get_frames(timeout=ctx.obj["timeout"])
++    _print_response(resp)
+ 
+ 
+ # ── Skill command ────────────────────────────────────────────────────────
+@@ -510,7 +516,7 @@ def daemon():
  @click.option("--idle-timeout", type=int, default=3600, help="Auto-shutdown after N seconds idle.")
  @click.pass_context
  def daemon_start(ctx, idle_timeout):
 -    """Start the Stata daemon (keeps PyStata alive for fast execution)."""
-+    """Start the Stata batch daemon for fast, stateful execution."""
++    """Start the optional Stata batch request service."""
      stata_path = ctx.obj["stata_path"] or detect_stata_path()
      if not stata_path:
          click.echo("Error: Stata installation not found.", err=True)
-
 diff --git a/src/stata_cli/utils.py b/src/stata_cli/utils.py
-index d80ab36..44dd308 100644
+index d80ab36..782eb6a 100644
 --- a/src/stata_cli/utils.py
 +++ b/src/stata_cli/utils.py
-@@ -4,6 +4,7 @@ from __future__ import annotations
+@@ -4,6 +4,8 @@ from __future__ import annotations
  import json
  import os
  import platform
++import re
 +from pathlib import Path
  
  
  PLATFORM = platform.system()
-@@ -112,6 +113,55 @@ def get_pystata_path(stata_path: str) -> str | None:
+@@ -13,6 +15,15 @@ IS_LINUX = PLATFORM == "Linux"
+ 
+ _CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".stata-cli")
+ _CONFIG_FILE = os.path.join(_CONFIG_DIR, "config.json")
++_SESSION_NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
++
++
++def validate_session_name(session: str) -> str:
++    """Return a filesystem-safe, collision-free session identifier."""
++    value = str(session or "")
++    if not _SESSION_NAME.fullmatch(value):
++        raise ValueError("Session names must use 1-80 letters, digits, dots, underscores, or hyphens.")
++    return value
+ 
+ 
+ def get_config(key: str) -> str | None:
+@@ -112,6 +123,55 @@ def get_pystata_path(stata_path: str) -> str | None:
      return None
  
  

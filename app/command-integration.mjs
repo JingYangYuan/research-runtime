@@ -168,22 +168,23 @@ export function createAgentRuntimeContext({ paths, runtimes, stataExecutablePath
     : "";
   const stataEntry = paths.find((entry) => entry.label === "Stata CLI");
   const stataCliPath = stataEntry ? targetPath.join(stataEntry.path, `stata-cli${suffix}`) : "";
-  const bashStataCliPath = stataCliPath.replaceAll("\\", "/");
-  const bashStataPath = String(stataExecutablePath || "").replaceAll("\\", "/");
+  const shellInvocation = platform === "win32"
+    ? `& "${stataCliPath}" --stata-path "${stataExecutablePath}"`
+    : `"${stataCliPath}" --stata-path "${stataExecutablePath}"`;
   const stataCli = runtimes.stata?.source === "managed" && stataExecutablePath
     ? `
-## Stata CLI 执行协议
+## Stata CLI 可靠执行协议
 
-- 此内置补丁版直接调用所选 Stata 可执行文件的 batch 模式，不依赖 PyStata。\`--stata-path\` 必须始终传入所选的可执行文件路径；不要将它替换为安装目录，也不要在 Agent 命令中硬编码 \`stata-mp\`、\`-b do\` 或 Windows 参数。默认以 JSON 供 Agent 解析；所有全局选项必须放在子命令之前。
-- 首次或会话不存在时，先运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon start)\`。注意：\`--stata-path\` 不能放在 \`daemon start\` 之后。
-- 执行 Stata 代码：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json run "<Stata 代码>")\`。
-- 内联代码一行一条 Stata 命令，使用换行分隔；复杂分析优先写入绝对路径的 \`.do\` 文件后执行，不要用 shell 风格分号串联 Stata 命令。
-- 执行 do 文件：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json do "<绝对 do 文件路径>")\`。连续任务复用默认 daemon，会话状态可供随后 \`data\`、\`vars\`、\`frame\` 等查询使用。
-- 检查数据与结果：在已启动 daemon 后使用 \`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json data)\`、\`vars\`、\`frame\`、\`return\`、\`matrix\`、\`labels\` 和 \`macro\`。
-- 图形必须在 Stata 代码或 do 文件中显式导出，例如 \`graph export "<工作区绝对路径>/figure.png", replace\`；不要假设 \`--graphs-dir\` 会自动保存当前图形。
-- 仅在一次性隔离执行或排障时使用 \`--no-daemon\`；长任务可在全局选项中加入 \`--timeout <秒数>\`。需要结束会话时运行：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" daemon stop)\`。
-- 查 Stata 语法：\`Bash("${bashStataCliPath}" --stata-path "${bashStataPath}" --json help "<topic>")\`；内置资料使用 \`skill --list\` 与 \`skill "<topic>"\`。
-- JSON 不适用或用户明确要求人类可读输出时，才省略 \`--json\` 并可加 \`--compact\`。
+- 此内置补丁版直接调用所选 Stata 可执行文件的 batch 模式，不依赖 PyStata。\`--stata-path\` 必须始终传入所选的可执行文件路径；不要将它替换为安装目录，也不要手写 \`stata-mp\`、\`-b do\` 或 Windows 专用参数。
+- 以下为当前平台的原生命令行调用；Windows 使用 PowerShell 的 \`&\` 调用运算符，macOS 可直接运行。若工具提供结构化 argv 接口，传入同一可执行文件与参数，不要套用工具专属的命令包装语法。所有全局选项必须位于子命令之前。
+- 每个独立分析使用同一个仅含字母、数字、点、下划线或连字符的 \`--session <任务标识>\`；不要并发使用同一 session。默认直接加入 \`--no-daemon\`，无需也不应先启动 daemon。
+- 执行 Stata 代码：\`${shellInvocation} --no-daemon --json --session <任务标识> run "<Stata 代码>"\`。
+- 复杂分析先写入绝对路径的 \`.do\` 文件，再执行：\`${shellInvocation} --no-daemon --json --session <任务标识> do "<绝对 do 文件路径>"\`。内联代码一行一条 Stata 命令，使用换行分隔，不用 shell 风格分号串联。
+- 成功的 \`run\`/\`do\` 会持久化数据集、变量元数据、值标签和最近一次 e-class 估计；任一 Stata 错误都会回滚本次改动。可随后使用 \`data\`、\`vars\`、\`labels\`、\`return e\`、\`matrix e(b)\` 或 \`matrix e(V)\`，均须携带相同的全局选项与 session。
+- \`return r/s\`、宏、额外 frame、任意临时矩阵及 \`matrix r(...)\` 不跨 batch 调用保存。需要它们时在同一 \`.do\` 文件中输出或导出所需结果，不要在后续调用中猜测它们仍存在。
+- 每次解析 JSON 时检查 \`success: false\` 或查询的 \`status: "error"\`，并同时检查非零退出码；出现任一失败即停止并根据输出中的 \`r(...)\` 修正代码，不要把部分输出当作成功分析。
+- 图形必须在 Stata 代码或 do 文件中显式导出，例如 \`graph export "<工作区绝对路径>/figure.png", replace\`；不要假设 \`--graphs-dir\` 会自动保存当前图形。长任务可在全局选项中加入 \`--timeout <秒数>\`。
+- 查 Stata 语法：\`${shellInvocation} --no-daemon --json --session <任务标识> help "<topic>"\`；内置资料使用 \`skill --list\` 与 \`skill "<topic>"\`。
 `
     : "";
   return `# 科研运行时 — Persistent Memory Update
