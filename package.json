@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron .",
     "test": "node --test tests/platform.test.mjs tests/command-integration.test.mjs tests/installer-service.test.mjs tests/latest-release.test.mjs tests/preload.test.mjs tests/stata-cli-batch.test.mjs",
+    "test:stata-cli": "node --test tests/stata-cli-integration.test.mjs",
     "prepare:payload": "node scripts/prepare-payload.mjs",
     "verify:payload": "node scripts/verify-payload.mjs",
     "package:win": "pnpm verify:payload && electron-builder --publish never --win nsis --x64",
